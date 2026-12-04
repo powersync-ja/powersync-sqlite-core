@@ -15,14 +15,27 @@ use super::{
 /// If known, `size` should be the size of the buffer from which data has been decoded in bytes.
 pub fn insert_bucket_operations(
     adapter: &StorageAdapter,
-    data: &DataLine,
+    data: &mut DataLine,
     size: usize,
+    dictionaries: &super::compression::DictionaryCache,
 ) -> Result<()> {
+    // Normalize once, so dictionary samples and both compressed and plain rows use the same JSON.
+    for entry in &mut data.data {
+        if entry.op == OpType::PUT {
+            if let Some(row) = &mut entry.data {
+                row.remove_id()?;
+            }
+        }
+    }
+
     let db = adapter.db;
     let BucketInfo {
         id: bucket_id,
         last_applied_op,
     } = adapter.lookup_bucket(&*data.bucket)?;
+
+    let dictionary = dictionaries.for_chunk(db, data)?;
+    let mut compressor = zstd_safe::CCtx::create();
 
     // This is an optimization for initial sync - we can avoid persisting individual REMOVE
     // operations when last_applied_op = 0.
@@ -43,7 +56,7 @@ RETURNING op_id, hash",
 
     // language=SQLite
     let insert_statement = db.prepare_v2("\
-INSERT INTO ps_oplog(bucket, op_id, key, row_type, row_id, data, hash) VALUES (?, ?, ?, ?, ?, ?, ?)")?;
+INSERT INTO ps_oplog(bucket, op_id, key, row_type, row_id, data, hash, dictionary_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")?;
     insert_statement.bind_int64(1, bucket_id)?;
 
     let updated_row_statement = db.prepare_v2(
@@ -138,9 +151,17 @@ INSERT OR IGNORE INTO ps_updated_rows(row_type, row_id) VALUES(?1, ?2)",
             if let Some(data) = op_data {
                 let OplogData::Json { data } = data;
 
-                insert_statement.bind_text(6, data, sqlite::Destructor::STATIC)?;
+                if let Some(dictionary) = &dictionary {
+                    let compressed = dictionary.compress(&mut compressor, data)?;
+                    insert_statement.bind_blob(6, &compressed, sqlite::Destructor::TRANSIENT)?;
+                    insert_statement.bind_int64(8, dictionary.id)?;
+                } else {
+                    insert_statement.bind_text(6, data, sqlite::Destructor::STATIC)?;
+                    insert_statement.bind_null(8)?;
+                }
             } else {
                 insert_statement.bind_null(6)?;
+                insert_statement.bind_null(8)?;
             }
 
             insert_statement.bind_int(7, checksum.bitcast_i32())?;

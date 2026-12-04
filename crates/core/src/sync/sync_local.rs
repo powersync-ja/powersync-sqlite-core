@@ -107,10 +107,29 @@ WHERE target.key = '{TARGET_CHECKPOINT_REQUEST_ID_KEY}'
         let mut untyped_delete_statement: Option<Statement> = None;
         let mut untyped_insert_statement: Option<Statement> = None;
 
+        // Resolve each dictionary id once per apply. The connection cache retains the prepared
+        // zstd dictionaries across chunks and sync_local calls, keyed by immutable contents.
+        let mut dictionaries = BTreeMap::new();
+        let mut decompressor = zstd_safe::DCtx::create();
         while statement.step()? {
             let type_name = statement.column_text(0)?;
             let id = statement.column_text(1)?;
-            let data = statement.column_text(2);
+            let decompressed;
+            let data = if let Some(dictionary_id) =
+                statement.column_nullable(3, || Ok(statement.column_int64(3)))?
+            {
+                let dictionary = match dictionaries.entry(dictionary_id) {
+                    alloc::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    alloc::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(self.state.oplog_dictionaries.load(self.db, dictionary_id)?)
+                    }
+                };
+                decompressed =
+                    dictionary.decompress(&mut decompressor, statement.column_blob(2)?)?;
+                Ok(decompressed.as_str())
+            } else {
+                statement.column_text(2)
+            };
 
             if let Some(known) = self.schema.tables.get_mut(type_name) {
                 match data {
@@ -208,14 +227,16 @@ WITH updated_rows AS (
 SELECT
     b.row_type,
     b.row_id,
-    (
-        SELECT iif(max(r.op_id), r.data, null)
+    latest.data,
+    latest.dictionary_id
+    FROM updated_rows b
+    LEFT JOIN ps_oplog latest ON latest.rowid = (
+        SELECT iif(max(r.op_id), r.rowid, null)
                  FROM ps_oplog r
                 WHERE r.row_type = b.row_type
                   AND r.row_id = b.row_id
 
-    ) as data
-    FROM updated_rows b
+    )
     GROUP BY b.row_type, b.row_id;",
                 )?
             }
@@ -241,18 +262,20 @@ WITH
 SELECT
     b.row_type,
     b.row_id,
-    (
+    latest.data,
+    latest.dictionary_id
+    FROM updated_rows b
+    LEFT JOIN ps_oplog latest ON latest.rowid = (
         -- 3. For each unique row, select the data from the latest oplog entry.
         -- The max(r.op_id) clause is used to select the latest oplog entry.
         -- The iif is to avoid the max(r.op_id) column ending up in the results.
-        SELECT iif(max(r.op_id), r.data, null)
+        SELECT iif(max(r.op_id), r.rowid, null)
                  FROM ps_oplog r
                 WHERE r.row_type = b.row_type
                   AND r.row_id = b.row_id
                   AND r.bucket IN (SELECT id FROM involved_buckets)
 
-    ) as data
-    FROM updated_rows b
+    )
     -- Group for (2)
     GROUP BY b.row_type, b.row_id;",
                 )?;

@@ -233,8 +233,17 @@ impl StreamingSyncIteration {
                 let result = self.sync_local(&target.checkpoint, Some(priority))?;
                 self.handle_sync_local_result(Some(priority), result, &target.checkpoint, event)?
             }
-            SyncLine::Data(data_line) => {
-                insert_bucket_operations(&self.adapter, &data_line, source.len())?;
+            SyncLine::Data(mut data_line) => {
+                let state = self
+                    .state
+                    .upgrade()
+                    .ok_or_else(|| PowerSyncError::state_error("Database closed"))?;
+                insert_bucket_operations(
+                    &self.adapter,
+                    &mut data_line,
+                    source.len(),
+                    &state.oplog_dictionaries,
+                )?;
                 SyncStateMachineTransition::DataLineSaved { line: data_line }
             }
             SyncLine::KeepAlive(token) => {

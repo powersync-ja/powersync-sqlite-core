@@ -1,4 +1,5 @@
 use alloc::borrow::Cow;
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -333,6 +334,20 @@ pub enum OplogData<'a> {
     //    BsonDocument { data: Cow<'a, [u8]> },
 }
 
+impl OplogData<'_> {
+    /// The row id is stored separately in the oplog. Strip it before training dictionaries or
+    /// persisting row data, keeping nested values (including their numeric precision) intact.
+    pub fn remove_id(&mut self) -> Result<(), PowerSyncError> {
+        let Self::Json { data } = self;
+        let mut fields: BTreeMap<String, &serde_json::value::RawValue> = serde_json::from_str(data)
+            .map_err(|e| PowerSyncError::sync_protocol_error("invalid oplog JSON object", e))?;
+        if fields.remove("id").is_some() {
+            *data = Cow::Owned(serde_json::to_string(&fields).map_err(PowerSyncError::internal)?);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpType {
     CLEAR,
@@ -521,6 +536,43 @@ mod tests {
                 data: _,
             }
         );
+    }
+
+    #[test]
+    fn remove_row_id_preserves_nested_ids_and_numbers() {
+        let mut row = OplogData::Json {
+            data: Cow::Borrowed(
+                r#"{"id":"row-id","nested":{"id":"nested-id"},"number":123456789012345678901234567890,"decimal":1.234567890123456789}"#,
+            ),
+        };
+        row.remove_id().unwrap();
+        let OplogData::Json { data } = row;
+        assert_eq!(
+            data,
+            r#"{"decimal":1.234567890123456789,"nested":{"id":"nested-id"},"number":123456789012345678901234567890}"#
+        );
+    }
+
+    #[test]
+    fn remove_row_id_handles_escaped_keys_and_id_only_objects() {
+        let mut row = OplogData::Json {
+            data: Cow::Borrowed(r#"{"\u0069d":"row-id"}"#),
+        };
+        row.remove_id().unwrap();
+        let OplogData::Json { data } = row;
+        assert_eq!(data, "{}");
+    }
+
+    #[test]
+    fn remove_row_id_preserves_json_without_an_id() {
+        let original = r#"{ "value": 1, "nested": {"id": "nested-id"} }"#;
+        let mut row = OplogData::Json {
+            data: Cow::Borrowed(original),
+        };
+        row.remove_id().unwrap();
+        let OplogData::Json { data } = row;
+        assert_matches!(data, Cow::Borrowed(_));
+        assert_eq!(data, original);
     }
 
     #[test]
