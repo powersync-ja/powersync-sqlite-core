@@ -420,9 +420,6 @@ impl<'a> ParsedSchemaTable<'a> {
                     None => cache.infer_put_statement(db, schema_version, raw_table)?,
                 },
                 TableDefinition::JsonView { ref local_table } => {
-                    // Use an upsert instead of REPLACE INTO: REPLACE deletes the existing row
-                    // without running DELETE triggers and gives the new row a different rowid,
-                    // which breaks triggers on the internal table (such as FTS indexes).
                     let mut statement = SqlBuffer::new();
                     statement.push_str("INSERT INTO ");
                     let _ = statement.identifier().write_str(local_table);
