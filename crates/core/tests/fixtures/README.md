@@ -49,6 +49,15 @@ dictionary-compressed bytes (3.52x), excluding the dictionary itself.
 The Dart performance tests repeat this corpus across a larger oplog. Repeating
 independently compressed frames cannot improve their compression ratio. All
 encodings use the same row IDs, keys, bucket layout, and payloads. Dictionary
-storage follows the per-bucket model. Fixture loading and database population are
-outside the timed section; timing and VFS counters cover checkpoint apply and
-commit. Row counts and decoded payloads are checked after timing.
+storage follows the per-bucket model. The `sync_local_performance_test.dart`
+comparison excludes fixture loading and database population; timing and VFS
+counters cover checkpoint apply and commit.
+
+`sync_compression_benchmark_test.dart` measures the full client pipeline: receiving
+prebuilt BSON chunks and persisting oplog data through the sync protocol, then
+applying the checkpoint into managed physical tables. It measures CPU and wall
+time on SQLite's native `memdb` VFS, without Dart VFS callbacks, and counts I/O in
+separate tracking-VFS runs. It reports persistence, apply, and their total. Fixture
+loading and server-message preparation are excluded. Both benchmarks check row
+counts and decoded payloads outside the measurements. See `dart/README.md` for
+benchmark commands and measurement details.

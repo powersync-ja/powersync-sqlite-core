@@ -10,30 +10,12 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'utils/native_test_utils.dart';
+import 'utils/compression_fixtures.dart';
 import 'utils/test_utils.dart';
 import 'utils/tracking_vfs.dart';
 import './schema_test.dart' show schema;
 
 enum _Encoding { plaintext, zstd, dictionary }
-
-const _compressionFixtures = '../crates/core/tests/fixtures/zstd_benchmark';
-
-// Each entry is a separate compressed row, prefixed by its uint32 LE length.
-// Loading precomputed frames keeps compression out of the client dependencies
-// and the timed section of these tests.
-List<Uint8List> _readFrames(String name) {
-  final bytes = File('$_compressionFixtures/$name.frames').readAsBytesSync();
-  final headers = ByteData.sublistView(bytes);
-  final frames = <Uint8List>[];
-  var offset = 0;
-  while (offset < bytes.length) {
-    final length = headers.getUint32(offset, Endian.little);
-    offset += 4;
-    frames.add(Uint8List.sublistView(bytes, offset, offset + length));
-    offset += length;
-  }
-  return frames;
-}
 
 // These test how many filesystem reads and writes are performed during sync_local.
 // The real world performane of filesystem operations depend a lot on the specific system.
@@ -53,14 +35,14 @@ void testFilesystemOperations(
   final skip = rawQueries == false ? 'For manual query testing only' : null;
   final plaintext = encoding == null
       ? null
-      : File('$_compressionFixtures/rows.jsonl').readAsLinesSync();
+      : File('$compressionFixtures/rows.jsonl').readAsLinesSync();
   final List<Object>? samples = switch (encoding) {
     null => null,
     _Encoding.plaintext => plaintext!,
-    _ => _readFrames(encoding.name),
+    _ => readCompressedFrames(encoding.name),
   };
   final dictionary = encoding == _Encoding.dictionary
-      ? File('$_compressionFixtures/dictionary.bin').readAsBytesSync()
+      ? File('$compressionFixtures/dictionary.bin').readAsBytesSync()
       : null;
   var rowIdExpression = "'duplicated_id'";
   if (unique) {

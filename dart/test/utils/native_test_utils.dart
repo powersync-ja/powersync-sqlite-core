@@ -43,11 +43,11 @@ CommonDatabase openTestDatabase({
   return db;
 }
 
-void loadExtension() {
+void loadExtension({String? libraryPath}) {
   // Using an absolute path is required for macOS, where Dart can't dlopen
   // relative paths due to being a "hardened program".
-  var lib =
-      DynamicLibrary.open(p.normalize(p.absolute(resolvePowerSyncLibrary())));
+  var lib = DynamicLibrary.open(
+      p.normalize(p.absolute(libraryPath ?? resolvePowerSyncLibrary())));
   var extension = SqliteExtension.inLibrary(lib, 'sqlite3_powersync_init');
   sqlite3.ensureExtensionLoaded(extension);
   didLoadExtension = true;
