@@ -12,6 +12,8 @@ For a more comfortable higher-level library (with `Read`/`Write` implementations
 ## Local patch
 
 Vendored from the crates.io release of zstd-safe 7.4.2 (BSD-3-Clause).
-The only source change is in `build.rs`: do not force the `std` feature for
+The `build.rs` patch does not force the `std` feature for
 `wasm32`. PowerSync builds with `-Z build-std=panic_abort,core,alloc` and supplies
-its own allocator and panic handler. All wrapper code is unchanged.
+its own allocator and panic handler. Its zstd-sys dependency enables the local
+`decompression-only` feature and the upstream `thin` size optimizations.
+All wrapper code is unchanged.
