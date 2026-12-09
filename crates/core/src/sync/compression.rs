@@ -144,6 +144,35 @@ mod tests {
     }
 
     #[test]
+    fn decode_protocol_feature_matrix() {
+        extern crate std;
+
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zstd_features");
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/zstd_features/cases.json"
+        ))
+        .unwrap();
+        for case in cases.as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let frame = std::fs::read(root.join(case["file"].as_str().unwrap())).unwrap();
+            let dictionary = case["dictionary"].as_u64().map(|number| {
+                let contents =
+                    std::fs::read(root.join(alloc::format!("../dictionary{number}.bin"))).unwrap();
+                DDict::create(&contents)
+            });
+            let decoded = decompress(&frame, dictionary.as_ref());
+            if case["valid"].as_bool().unwrap() {
+                let expected =
+                    std::fs::read_to_string(root.join(case["expected"].as_str().unwrap())).unwrap();
+                assert_eq!(decoded.unwrap(), expected, "{name}");
+            } else {
+                assert!(decoded.is_err(), "{name} unexpectedly decoded successfully");
+            }
+        }
+    }
+
+    #[test]
     fn reject_empty_truncated_and_corrupt_frames() {
         assert!(decompress(&[], None).is_err());
         assert!(decompress(&PLAIN[..PLAIN.len() - 1], None).is_err());

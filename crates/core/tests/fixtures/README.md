@@ -6,3 +6,49 @@ These fixtures use zstd dictionary compression for UTF-8 JSON row data.
 - `plain.zstd` and `unknown-size.zstd` decode without a dictionary to `{"col":"no dictionary"}`. The latter omits the frame content size.
 
 The files are shared by the Rust decoder tests and Dart sync integration tests.
+
+### Zstd feature permutations
+
+`zstd_features/cases.json` describes precomputed frames and their expected decoded
+JSON. Both the Rust streaming decoder test and BSON sync tests consume this same
+matrix; running them requires no compressor or extra tools.
+
+The matrix varies dictionary selection (none, dictionary 1, dictionary 2), frame
+dictionary IDs (present or omitted), content size, checksums, raw blocks, and
+single versus concatenated frames. The two dictionaries share numeric ID 32768
+but have different contents. The BSON tests exercise both chunk defaults and
+operation overrides while both dictionaries are announced, so a frame's numeric
+ID cannot accidentally select a protocol dictionary.
+
+Additional cases cover explicit zero IDs, a four-byte matching ID, missing and
+mismatched dictionary IDs (including on raw blocks and in a later frame), mixed
+frame options, skippable frames, invalid UTF-8, trailing garbage, truncated second
+frames, and corrupt second-frame checksums. Concatenated frames split a UTF-8
+character between frames. Large compressed/raw payloads and a raw/RLE/raw block
+sequence exercise multiple fills of the decoder's 8192-byte output buffer.
+
+`raw` fixtures explicitly contain raw Zstd blocks. `compressed` fixtures were
+produced by the reference compressor, which may itself choose raw blocks for
+small inputs. The large compressed fixtures also exercise compressed blocks.
+
+### Compression performance corpus
+
+`zstd_benchmark/rows.jsonl` contains 256 distinct synthetic maintenance records,
+632–802 bytes each, including UUIDs, serial numbers, hashes, timestamps, numeric
+measurements, nested structures, and varied maintenance notes. It contains no
+repeated filler padding. The 8 KiB dictionary was trained on 1024 separate records
+from the same distribution, using a different seed from the benchmark corpus.
+
+`zstd.frames` and `dictionary.frames` contain the same records independently
+compressed at level 3, without and with the dictionary, respectively. Each frame
+is prefixed with its byte length as a little-endian uint32. These prefixes are
+fixture framing only and are not persisted to the oplog. `stats.json` records the
+corpus sizes: 183297 plaintext bytes, 121372 compressed bytes (1.51x), and 52029
+dictionary-compressed bytes (3.52x), excluding the dictionary itself.
+
+The Dart performance tests repeat this corpus across a larger oplog. Repeating
+independently compressed frames cannot improve their compression ratio. All
+encodings use the same row IDs, keys, bucket layout, and payloads. Dictionary
+storage follows the per-bucket model. Fixture loading and database population are
+outside the timed section; timing and VFS counters cover checkpoint apply and
+commit. Row counts and decoded payloads are checked after timing.

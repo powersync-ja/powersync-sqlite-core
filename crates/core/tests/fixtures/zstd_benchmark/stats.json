@@ -1,0 +1,16 @@
+{
+  "rows": 256,
+  "training_rows": 1024,
+  "dictionary_bytes": 8192,
+  "plaintext_bytes": 183297,
+  "minimum_row_bytes": 632,
+  "maximum_row_bytes": 802,
+  "zstd": {
+    "bytes": 121372,
+    "ratio": 1.5102082852717267
+  },
+  "dictionary": {
+    "bytes": 52029,
+    "ratio": 3.522977570201234
+  }
+}

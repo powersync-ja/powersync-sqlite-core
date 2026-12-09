@@ -1,0 +1,730 @@
+[
+  {
+    "name": "dict0-size0-checksum0-compressed-frames1-id0",
+    "file": "dict0-size0-checksum0-compressed-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size0-checksum0-compressed-frames2-id0",
+    "file": "dict0-size0-checksum0-compressed-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size0-checksum0-raw-frames1-id0",
+    "file": "dict0-size0-checksum0-raw-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size0-checksum0-raw-frames2-id0",
+    "file": "dict0-size0-checksum0-raw-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size0-checksum1-compressed-frames1-id0",
+    "file": "dict0-size0-checksum1-compressed-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size0-checksum1-compressed-frames2-id0",
+    "file": "dict0-size0-checksum1-compressed-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size0-checksum1-raw-frames1-id0",
+    "file": "dict0-size0-checksum1-raw-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size0-checksum1-raw-frames2-id0",
+    "file": "dict0-size0-checksum1-raw-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum0-compressed-frames1-id0",
+    "file": "dict0-size1-checksum0-compressed-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum0-compressed-frames2-id0",
+    "file": "dict0-size1-checksum0-compressed-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum0-raw-frames1-id0",
+    "file": "dict0-size1-checksum0-raw-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum0-raw-frames2-id0",
+    "file": "dict0-size1-checksum0-raw-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum1-compressed-frames1-id0",
+    "file": "dict0-size1-checksum1-compressed-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum1-compressed-frames2-id0",
+    "file": "dict0-size1-checksum1-compressed-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum1-raw-frames1-id0",
+    "file": "dict0-size1-checksum1-raw-frames1-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict0-size1-checksum1-raw-frames2-id0",
+    "file": "dict0-size1-checksum1-raw-frames2-id0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-compressed-frames1-id0",
+    "file": "dict1-size0-checksum0-compressed-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-compressed-frames1-id1",
+    "file": "dict1-size0-checksum0-compressed-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-compressed-frames2-id0",
+    "file": "dict1-size0-checksum0-compressed-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-compressed-frames2-id1",
+    "file": "dict1-size0-checksum0-compressed-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-raw-frames1-id0",
+    "file": "dict1-size0-checksum0-raw-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-raw-frames1-id1",
+    "file": "dict1-size0-checksum0-raw-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-raw-frames2-id0",
+    "file": "dict1-size0-checksum0-raw-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum0-raw-frames2-id1",
+    "file": "dict1-size0-checksum0-raw-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-compressed-frames1-id0",
+    "file": "dict1-size0-checksum1-compressed-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-compressed-frames1-id1",
+    "file": "dict1-size0-checksum1-compressed-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-compressed-frames2-id0",
+    "file": "dict1-size0-checksum1-compressed-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-compressed-frames2-id1",
+    "file": "dict1-size0-checksum1-compressed-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-raw-frames1-id0",
+    "file": "dict1-size0-checksum1-raw-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-raw-frames1-id1",
+    "file": "dict1-size0-checksum1-raw-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-raw-frames2-id0",
+    "file": "dict1-size0-checksum1-raw-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size0-checksum1-raw-frames2-id1",
+    "file": "dict1-size0-checksum1-raw-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-compressed-frames1-id0",
+    "file": "dict1-size1-checksum0-compressed-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-compressed-frames1-id1",
+    "file": "dict1-size1-checksum0-compressed-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-compressed-frames2-id0",
+    "file": "dict1-size1-checksum0-compressed-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-compressed-frames2-id1",
+    "file": "dict1-size1-checksum0-compressed-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-raw-frames1-id0",
+    "file": "dict1-size1-checksum0-raw-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-raw-frames1-id1",
+    "file": "dict1-size1-checksum0-raw-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-raw-frames2-id0",
+    "file": "dict1-size1-checksum0-raw-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum0-raw-frames2-id1",
+    "file": "dict1-size1-checksum0-raw-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-compressed-frames1-id0",
+    "file": "dict1-size1-checksum1-compressed-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-compressed-frames1-id1",
+    "file": "dict1-size1-checksum1-compressed-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-compressed-frames2-id0",
+    "file": "dict1-size1-checksum1-compressed-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-compressed-frames2-id1",
+    "file": "dict1-size1-checksum1-compressed-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-raw-frames1-id0",
+    "file": "dict1-size1-checksum1-raw-frames1-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-raw-frames1-id1",
+    "file": "dict1-size1-checksum1-raw-frames1-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-raw-frames2-id0",
+    "file": "dict1-size1-checksum1-raw-frames2-id0.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict1-size1-checksum1-raw-frames2-id1",
+    "file": "dict1-size1-checksum1-raw-frames2-id1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-compressed-frames1-id0",
+    "file": "dict2-size0-checksum0-compressed-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-compressed-frames1-id1",
+    "file": "dict2-size0-checksum0-compressed-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-compressed-frames2-id0",
+    "file": "dict2-size0-checksum0-compressed-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-compressed-frames2-id1",
+    "file": "dict2-size0-checksum0-compressed-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-raw-frames1-id0",
+    "file": "dict2-size0-checksum0-raw-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-raw-frames1-id1",
+    "file": "dict2-size0-checksum0-raw-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-raw-frames2-id0",
+    "file": "dict2-size0-checksum0-raw-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum0-raw-frames2-id1",
+    "file": "dict2-size0-checksum0-raw-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-compressed-frames1-id0",
+    "file": "dict2-size0-checksum1-compressed-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-compressed-frames1-id1",
+    "file": "dict2-size0-checksum1-compressed-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-compressed-frames2-id0",
+    "file": "dict2-size0-checksum1-compressed-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-compressed-frames2-id1",
+    "file": "dict2-size0-checksum1-compressed-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-raw-frames1-id0",
+    "file": "dict2-size0-checksum1-raw-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-raw-frames1-id1",
+    "file": "dict2-size0-checksum1-raw-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-raw-frames2-id0",
+    "file": "dict2-size0-checksum1-raw-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size0-checksum1-raw-frames2-id1",
+    "file": "dict2-size0-checksum1-raw-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-compressed-frames1-id0",
+    "file": "dict2-size1-checksum0-compressed-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-compressed-frames1-id1",
+    "file": "dict2-size1-checksum0-compressed-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-compressed-frames2-id0",
+    "file": "dict2-size1-checksum0-compressed-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-compressed-frames2-id1",
+    "file": "dict2-size1-checksum0-compressed-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-raw-frames1-id0",
+    "file": "dict2-size1-checksum0-raw-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-raw-frames1-id1",
+    "file": "dict2-size1-checksum0-raw-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-raw-frames2-id0",
+    "file": "dict2-size1-checksum0-raw-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum0-raw-frames2-id1",
+    "file": "dict2-size1-checksum0-raw-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-compressed-frames1-id0",
+    "file": "dict2-size1-checksum1-compressed-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-compressed-frames1-id1",
+    "file": "dict2-size1-checksum1-compressed-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-compressed-frames2-id0",
+    "file": "dict2-size1-checksum1-compressed-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-compressed-frames2-id1",
+    "file": "dict2-size1-checksum1-compressed-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-raw-frames1-id0",
+    "file": "dict2-size1-checksum1-raw-frames1-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-raw-frames1-id1",
+    "file": "dict2-size1-checksum1-raw-frames1-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-raw-frames2-id0",
+    "file": "dict2-size1-checksum1-raw-frames2-id0.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "dict2-size1-checksum1-raw-frames2-id1",
+    "file": "dict2-size1-checksum1-raw-frames2-id1.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "explicit-zero-id-1",
+    "file": "explicit-zero-id-1.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "explicit-zero-id-2",
+    "file": "explicit-zero-id-2.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "explicit-zero-id-4",
+    "file": "explicit-zero-id-4.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "four-byte-matching-id",
+    "file": "four-byte-matching-id.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "nonzero-id-without-protocol-dictionary",
+    "file": "nonzero-id-without-protocol-dictionary.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "omitted-id-without-protocol-dictionary",
+    "file": "omitted-id-without-protocol-dictionary.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "mismatched-frame-id",
+    "file": "mismatched-frame-id.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "mismatched-raw-frame-id",
+    "file": "mismatched-raw-frame-id.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "raw-nonzero-id-without-protocol-dictionary",
+    "file": "raw-nonzero-id-without-protocol-dictionary.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "mixed-frame-options",
+    "file": "mixed-frame-options.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "mismatched-id-in-second-frame",
+    "file": "mismatched-id-in-second-frame.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "truncated-second-frame",
+    "file": "truncated-second-frame.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "corrupt-second-checksum",
+    "file": "corrupt-second-checksum.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "trailing-garbage",
+    "file": "trailing-garbage.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "invalid-utf8",
+    "file": "invalid-utf8.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": false
+  },
+  {
+    "name": "large-dict0-compressed",
+    "file": "large-dict0-compressed.zstd",
+    "dictionary": null,
+    "expected": "large.json",
+    "valid": true
+  },
+  {
+    "name": "large-dict0-raw",
+    "file": "large-dict0-raw.zstd",
+    "dictionary": null,
+    "expected": "large.json",
+    "valid": true
+  },
+  {
+    "name": "large-dict1-compressed",
+    "file": "large-dict1-compressed.zstd",
+    "dictionary": 1,
+    "expected": "large.json",
+    "valid": true
+  },
+  {
+    "name": "large-dict1-raw",
+    "file": "large-dict1-raw.zstd",
+    "dictionary": 1,
+    "expected": "large.json",
+    "valid": true
+  },
+  {
+    "name": "raw-rle-raw-dict0",
+    "file": "raw-rle-raw-dict0.zstd",
+    "dictionary": null,
+    "expected": "rle.json",
+    "valid": true
+  },
+  {
+    "name": "raw-rle-raw-dict1",
+    "file": "raw-rle-raw-dict1.zstd",
+    "dictionary": 1,
+    "expected": "rle.json",
+    "valid": true
+  },
+  {
+    "name": "skippable-frames-dict0",
+    "file": "skippable-frames-dict0.zstd",
+    "dictionary": null,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "skippable-frames-dict1",
+    "file": "skippable-frames-dict1.zstd",
+    "dictionary": 1,
+    "expected": "row.json",
+    "valid": true
+  },
+  {
+    "name": "skippable-frames-dict2",
+    "file": "skippable-frames-dict2.zstd",
+    "dictionary": 2,
+    "expected": "row.json",
+    "valid": true
+  }
+]

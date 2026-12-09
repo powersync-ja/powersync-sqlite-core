@@ -265,6 +265,59 @@ void _syncTests<T>({
       return;
     }
 
+    final featureCases =
+        jsonDecode(utf8.decode(fixture('zstd_features/cases.json')))
+            as List<dynamic>;
+    group('zstd features', () {
+      for (final feature in featureCases.cast<Map<String, dynamic>>()) {
+        final number = feature['dictionary'] as int?;
+        final dictionary = switch (number) {
+          1 => dictionary1,
+          2 => dictionary2,
+          _ => null,
+        };
+        final placements =
+            dictionary == null ? ['none'] : ['chunk', 'operation'];
+        for (final placement in placements) {
+          test('${feature['name']} ($placement dictionary)', () {
+            invokeControl('start', null);
+            // Both dictionaries share the same numeric Zstd ID. Only the
+            // protocol UUID may select one, including when the frame omits its ID.
+            announce(dictionary1, 1);
+            announce(dictionary2, 2);
+            pushCheckpoint(buckets: [bucketDescription('a', count: 1)]);
+            final file = 'zstd_features/${feature['file']}';
+            final operation = compressed(1, 'row', file,
+                dictionary: placement == 'operation' ? dictionary : null);
+            chunk('a', [operation],
+                dictionary: switch (placement) {
+                  'chunk' => dictionary,
+                  // Override a different chunk default to exercise UUID selection.
+                  'operation' => number == 1 ? dictionary2 : dictionary1,
+                  _ => null,
+                });
+            expect(db.select('SELECT data FROM ps_oplog').single['data'],
+                fixture(file));
+            final instructions = pushCheckpointComplete();
+            final closesStream = instructions
+                .any((i) => i is Map && i.containsKey('CloseSyncStream'));
+            if (feature['valid'] == true) {
+              final expected = jsonDecode(utf8.decode(
+                  fixture('zstd_features/${feature['expected']}'))) as Map;
+              expect(closesStream, isFalse);
+              expect(fetchRows().single['col'], expected['col']);
+            } else {
+              // A failure in any frame must roll back apply and re-sync the bucket.
+              expect(closesStream, isTrue);
+              expect(fetchRows(), isEmpty);
+              expect(db.select('SELECT * FROM ps_buckets'), isEmpty);
+              expect(db.select('SELECT * FROM ps_oplog'), isEmpty);
+            }
+          });
+        }
+      }
+    });
+
     test('persists compressed bytes and lazy per-bucket dictionaries', () {
       invokeControl('start', null);
       announce(dictionary1, 1);
