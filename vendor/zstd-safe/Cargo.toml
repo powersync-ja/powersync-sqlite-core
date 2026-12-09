@@ -74,7 +74,7 @@ path = "src/lib.rs"
 [dependencies.zstd-sys]
 version = "2.2.0"
 default-features = false
-features = ["decompression-only", "thin"]
+features = ["thin"]
 
 [lints.rust]
 non_upper_case_globals = "allow"

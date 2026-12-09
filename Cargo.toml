@@ -40,5 +40,3 @@ repository = "https://github.com/powersync-ja/powersync-sqlite-core"
 # Keep the wrapper no_std for our core/alloc-only WASM build.
 [patch.crates-io]
 zstd-safe = { path = "vendor/zstd-safe" }
-# Compile only the C decompressor; upstream always includes the compressor.
-zstd-sys = { path = "vendor/zstd-sys" }

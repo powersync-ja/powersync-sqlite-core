@@ -36,14 +36,14 @@ This document describes how builds of the PowerSync SQLite core extension are co
 
 ## Zstandard build
 
-Repository builds use local patches of `zstd-safe` and `zstd-sys` from `vendor/`.
-The wrapper respects `no_std` on WASM, and its `zstd-sys` dependency enables
-`decompression-only` and `thin`. This compiles shared utilities and the decompressor,
-including dictionary decoding, while excluding the compressor and dictionary
-trainer. Both the cc and CMake build paths support this mode. External zstd
-backends and compression-related features are rejected in this mode. The `thin`
-feature reduces decoder variants and inlining, disables BMI2 dispatch, and strips
+Repository builds use a local patch of `zstd-safe` from `vendor/` so the wrapper
+respects `no_std` on WASM. Its upstream `zstd-sys` dependency enables `thin`,
+which reduces decoder variants and inlining, disables BMI2 dispatch, and strips
 zstd error descriptions, trading decoding speed for a smaller library.
+
+Only decompression is used by the extension. Upstream zstd-sys also compiles
+compressor sources into its static library; unused compression code is removed
+when linking the final library or WASM module. Dictionary training is disabled.
 
 Run `./tool/build_wasm.sh` for the optimized static WASM library. The resulting
 `libpowersync-wasm.a` is linked into the SDK's SQLite WASM module. Archive size
