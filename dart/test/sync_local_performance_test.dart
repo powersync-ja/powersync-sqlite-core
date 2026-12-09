@@ -57,7 +57,7 @@ void testFilesystemOperations(
   final List<Object>? samples = switch (encoding) {
     null => null,
     _Encoding.plaintext => plaintext!,
-    _ => _readFrames(encoding!.name),
+    _ => _readFrames(encoding.name),
   };
   final dictionary = encoding == _Encoding.dictionary
       ? File('$_compressionFixtures/dictionary.bin').readAsBytesSync()
