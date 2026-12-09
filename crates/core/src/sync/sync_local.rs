@@ -265,15 +265,15 @@ SELECT
     latest.data,
     latest.dictionary_id,
     latest.bucket
-    FROM updated_rows b
+    -- Group before looking up the latest operation so duplicate rows only require one lookup.
+    FROM (SELECT row_type, row_id FROM updated_rows GROUP BY row_type, row_id) b
     LEFT JOIN ps_oplog latest ON latest.rowid = (
         SELECT iif(max(r.op_id), r.rowid, null)
                  FROM ps_oplog r
                 WHERE r.row_type = b.row_type
                   AND r.row_id = b.row_id
 
-    )
-    GROUP BY b.row_type, b.row_id;",
+    );",
                 )?
             }
             Some(partial) => {
@@ -281,7 +281,7 @@ SELECT
                     "\
 -- 1. Filter oplog by the ops added but not applied yet (oplog b).
 --    We do not do any DISTINCT operation here, since that introduces a temp b-tree.
---    We filter out duplicates using the GROUP BY below.
+--    We filter out duplicates using the GROUP BY below, before looking up the latest operation.
 WITH 
   involved_buckets (id) AS MATERIALIZED (
     SELECT id FROM ps_buckets
@@ -301,7 +301,8 @@ SELECT
     latest.data,
     latest.dictionary_id,
     latest.bucket
-    FROM updated_rows b
+    -- Group before looking up the latest operation so duplicate rows only require one lookup.
+    FROM (SELECT row_type, row_id FROM updated_rows GROUP BY row_type, row_id) b
     LEFT JOIN ps_oplog latest ON latest.rowid = (
         -- 3. For each unique row, select the data from the latest oplog entry.
         -- The max(r.op_id) clause is used to select the latest oplog entry.
@@ -312,9 +313,7 @@ SELECT
                   AND r.row_id = b.row_id
                   AND r.bucket IN (SELECT id FROM involved_buckets)
 
-    )
-    -- Group for (2)
-    GROUP BY b.row_type, b.row_id;",
+    );",
                 )?;
 
                 let bucket_ids = serde_json::to_string(&partial.involved_buckets)

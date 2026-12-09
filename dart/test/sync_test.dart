@@ -274,10 +274,13 @@ void _syncTests<T>({
         bucketDescription('a', count: 3),
         bucketDescription('b', count: 1),
       ]);
-      chunk('a', [
-        compressed(1, 'first', 'row1.zstd'),
-        compressed(2, 'override', 'row2.zstd', dictionary: dictionary2),
-      ], dictionary: dictionary1);
+      chunk(
+          'a',
+          [
+            compressed(1, 'first', 'row1.zstd'),
+            compressed(2, 'override', 'row2.zstd', dictionary: dictionary2),
+          ],
+          dictionary: dictionary1);
       chunk('a', [compressed(3, 'plain', 'plain.zstd')]);
       chunk('b', [compressed(4, 'other', 'row1.zstd')],
           dictionary: dictionary1);
@@ -287,8 +290,8 @@ void _syncTests<T>({
         {'ref_count': 1},
       ]);
       expect(
-          db.select('SELECT data FROM ps_oplog WHERE row_id = ?', ['first'])
-              .single['data'],
+          db.select('SELECT data FROM ps_oplog WHERE row_id = ?',
+              ['first']).single['data'],
           fixture('row1.zstd'));
       pushCheckpointComplete(lastOpId: '4');
       expect(fetchRows(), hasLength(4));
@@ -310,10 +313,11 @@ void _syncTests<T>({
               dictionary: dictionary1),
           throwsA(isA<SqliteException>()));
       announce(dictionary1, 1);
-      chunk('a', [compressed(2, 'next', 'row1.zstd')],
-          dictionary: dictionary1);
+      chunk('a', [compressed(2, 'next', 'row1.zstd')], dictionary: dictionary1);
       expect(
-          db.select('SELECT ref_count FROM ps_dictionaries').single['ref_count'],
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
           2);
     });
 
@@ -323,7 +327,9 @@ void _syncTests<T>({
       chunk('a', [compressed(1, 'same', 'row1.zstd')], dictionary: dictionary1);
       chunk('a', [compressed(2, 'same', 'row1.zstd')], dictionary: dictionary1);
       expect(
-          db.select('SELECT ref_count FROM ps_dictionaries').single['ref_count'],
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
           1);
       chunk('a', [
         {
@@ -335,13 +341,20 @@ void _syncTests<T>({
         }
       ]);
       expect(
-          db.select('SELECT ref_count FROM ps_dictionaries').single['ref_count'],
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
           0);
       // A zero-reference dictionary remains usable until this connection closes.
-      chunk('a', [compressed(4, 'again', 'row1.zstd')], dictionary: dictionary1);
-      chunk('a', [{'op_id': '5', 'op': 'CLEAR', 'checksum': 0}]);
+      chunk('a', [compressed(4, 'again', 'row1.zstd')],
+          dictionary: dictionary1);
+      chunk('a', [
+        {'op_id': '5', 'op': 'CLEAR', 'checksum': 0}
+      ]);
       expect(
-          db.select('SELECT ref_count FROM ps_dictionaries').single['ref_count'],
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
           0);
       invokeControl('stop', null);
       invokeControl('start', null);
@@ -366,12 +379,14 @@ void _syncTests<T>({
       db.execute('ROLLBACK');
       expect(db.select('SELECT * FROM ps_dictionaries'), isEmpty);
       pushCheckpoint(buckets: [bucketDescription('b', count: 1)]);
-      chunk('b', [compressed(1, 'second', 'row2.zstd')], dictionary: dictionary2);
+      chunk('b', [compressed(1, 'second', 'row2.zstd')],
+          dictionary: dictionary2);
       pushCheckpointComplete();
       expect(fetchRows().single['col'], 'compressed 2 café 世界');
     });
 
-    test('selects the dictionary belonging to the latest row in partial sync', () {
+    test('selects the dictionary belonging to the latest row in partial sync',
+        () {
       invokeControl('start', null);
       announce(dictionary1, 1);
       announce(dictionary2, 2);
@@ -398,7 +413,8 @@ void _syncTests<T>({
       expect(db.select('SELECT * FROM ps_oplog'), isEmpty);
     });
 
-    test('discards corrupt buckets without publishing a partial checkpoint', () {
+    test('discards corrupt buckets without publishing a partial checkpoint',
+        () {
       invokeControl('start', null);
       pushCheckpoint(lastOpId: 2, buckets: [
         bucketDescription('a', count: 1),
@@ -410,12 +426,15 @@ void _syncTests<T>({
       chunk('b', [corrupt]);
       final instructions = pushCheckpointComplete(lastOpId: '2');
       expect(
-          instructions.any(
-              (i) => i is Map && i.containsKey('CloseSyncStream')),
+          instructions.any((i) => i is Map && i.containsKey('CloseSyncStream')),
           isTrue);
       expect(fetchRows(), isEmpty);
-      expect(db.select('SELECT name FROM ps_buckets'), [{'name': 'a'}]);
-      expect(db.select('SELECT row_id FROM ps_oplog'), [{'row_id': 'a-valid'}]);
+      expect(db.select('SELECT name FROM ps_buckets'), [
+        {'name': 'a'}
+      ]);
+      expect(db.select('SELECT row_id FROM ps_oplog'), [
+        {'row_id': 'a-valid'}
+      ]);
     });
   });
 
