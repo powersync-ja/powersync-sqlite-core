@@ -182,6 +182,11 @@ WHERE bucket = ?1",
 
                 delete_oplog.bind_int64(1, bucket_id)?;
                 delete_oplog.exec()?;
+                let clear_references = self
+                    .db
+                    .prepare_v2("UPDATE ps_dictionaries SET ref_count = 0 WHERE bucket_id = ?")?;
+                clear_references.bind_int64(1, bucket_id)?;
+                clear_references.exec()?;
             }
 
             delete_bucket_returning_id.reset()?;
@@ -303,6 +308,9 @@ WHERE bucket = ?1",
 
             SyncLocalResult::ChangesApplied { timestamp: now }
         } else {
+            if let Some(bucket) = sync.failed_bucket {
+                return self.recover_compressed_bucket(bucket);
+            }
             // There are pending local changes preventing a full sync. If all buckets in the tracked
             // checkpoint are priority 0, we can make some progress by retrying as a partial sync.
             // The sync service doesn't send a partial_checkpoint_complete message when all buckets
@@ -326,8 +334,25 @@ WHERE bucket = ?1",
                 }
             }
 
+            if let Some(bucket) = sync.failed_bucket {
+                return self.recover_compressed_bucket(bucket);
+            }
             SyncLocalResult::PendingLocalChanges
         })
+    }
+
+    fn recover_compressed_bucket(&self, bucket: i64) -> Result<SyncLocalResult> {
+        let stmt = self
+            .db
+            .prepare_v2("SELECT name FROM ps_buckets WHERE id = ?")?;
+        stmt.bind_int64(1, bucket)?;
+        if !stmt.step()? {
+            return Err(PowerSyncError::state_error("Missing corrupt bucket"));
+        }
+        let name = stmt.column_text(0)?.to_string();
+        drop(stmt);
+        self.delete_buckets(core::iter::once(name.as_str()))?;
+        Ok(SyncLocalResult::DecompressionFailure)
     }
 
     pub fn collect_subscription_requests(
@@ -683,6 +708,8 @@ impl Display for ChecksumMismatch {
 }
 
 pub enum SyncLocalResult {
+    /// A compressed row could not be decoded; its bucket was removed for redownload.
+    DecompressionFailure,
     /// Changes could not be applied due to a checksum mismatch.
     ChecksumFailure(CheckpointResult),
     /// Changes could not be applied because they would break consistency - we need to wait for

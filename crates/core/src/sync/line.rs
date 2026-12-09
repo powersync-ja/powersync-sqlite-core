@@ -71,6 +71,7 @@ pub enum SyncLine<'a> {
     CheckpointPartiallyComplete(CheckpointPartiallyComplete),
     Data(DataLine<'a>),
     KeepAlive(TokenExpiresIn),
+    Dictionary(DictionaryLine<'a>),
     UnknownSyncLine,
 }
 
@@ -104,6 +105,9 @@ impl<'de> Deserialize<'de> for SyncLine<'de> {
                     "partial_checkpoint_complete" => SyncLine::CheckpointPartiallyComplete(
                         payload.newtype_variant::<CheckpointPartiallyComplete>()?,
                     ),
+                    "dictionary" => {
+                        SyncLine::Dictionary(payload.newtype_variant::<DictionaryLine>()?)
+                    }
                     "data" => SyncLine::Data(payload.newtype_variant::<DataLine>()?),
                     "token_expires_in" => {
                         SyncLine::KeepAlive(payload.newtype_variant::<TokenExpiresIn>()?)
@@ -297,8 +301,42 @@ impl<'de> Deserialize<'de> for BucketSubscriptionReason {
     }
 }
 
+/// A globally unique protocol id, independent of the numeric id inside a zstd dictionary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DictionaryId(pub [u8; 16]);
+
+impl<'de> Deserialize<'de> for DictionaryId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct IdVisitor;
+        impl<'de> Visitor<'de> for IdVisitor {
+            type Value = DictionaryId;
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("a UUID string or 16-byte UUID")
+            }
+            fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
+                uuid::Uuid::parse_str(value)
+                    .map(|id| DictionaryId(*id.as_bytes()))
+                    .map_err(E::custom)
+            }
+            fn visit_bytes<E: Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+                value.try_into().map(DictionaryId).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_any(IdVisitor)
+    }
+}
+
+#[derive(Deserialize, Debug)]
+pub struct DictionaryLine<'a> {
+    pub id: DictionaryId,
+    #[serde(borrow)]
+    pub dictionary: &'a [u8],
+}
+
 #[derive(Deserialize, Debug)]
 pub struct DataLine<'a> {
+    #[serde(default)]
+    pub dict: Option<DictionaryId>,
     #[serde(borrow)]
     pub bucket: SyncLineStr<'a>,
     pub data: Vec<OplogEntry<'a>>,
@@ -325,6 +363,10 @@ pub struct OplogEntry<'a> {
     pub subkey: Option<SyncLineStr<'a>>,
     #[serde(default, borrow)]
     pub data: Option<OplogData<'a>>,
+    #[serde(default, borrow)]
+    pub c: Option<&'a [u8]>,
+    #[serde(default)]
+    pub dict: Option<DictionaryId>,
 }
 
 #[derive(Debug)]
@@ -335,8 +377,8 @@ pub enum OplogData<'a> {
 }
 
 impl OplogData<'_> {
-    /// The row id is stored separately in the oplog. Strip it before training dictionaries or
-    /// persisting row data, keeping nested values (including their numeric precision) intact.
+    /// The row id is stored separately in the oplog. Strip it before persisting plaintext
+    /// row data, keeping nested values (including their numeric precision) intact.
     pub fn remove_id(&mut self) -> Result<(), PowerSyncError> {
         let Self::Json { data } = self;
         let mut fields: BTreeMap<String, &serde_json::value::RawValue> = serde_json::from_str(data)
@@ -534,6 +576,8 @@ mod tests {
                 op: OpType::PUT,
                 subkey: None,
                 data: _,
+                c: _,
+                dict: _,
             }
         );
     }

@@ -97,6 +97,39 @@ void main() {
       });
     }
 
+    test('downgrade resets compressed buckets and preserves plaintext buckets',
+        () {
+      db.executeInTx('SELECT powersync_init()');
+      db.execute("""
+INSERT INTO ps_buckets(id, name, last_op)
+VALUES (1, 'compressed', 5), (2, 'plain', 5)
+""");
+      db.execute("""
+INSERT INTO ps_dictionaries(id, bucket_id, server_id, ref_count, contents)
+VALUES (1, 1, zeroblob(16), 1, x'00')
+""");
+      db.execute("""
+INSERT INTO ps_oplog(bucket, op_id, row_type, row_id, data, hash, dictionary_id)
+VALUES (1, 1, 'items', 'dictionary', x'00', 0, 1),
+       (1, 2, 'items', 'no-dictionary', x'00', 0, null),
+       (2, 3, 'items', 'plain', '{}', 0, null)
+""");
+      db.executeInTx('SELECT powersync_test_migration(14)');
+      expect(db.select('SELECT row_id, data FROM ps_oplog'), [
+        {'row_id': 'plain', 'data': '{}'}
+      ]);
+      expect(db.select('SELECT name, last_op FROM ps_buckets ORDER BY id'), [
+        {'name': 'compressed', 'last_op': 0},
+        {'name': 'plain', 'last_op': 5},
+      ]);
+      expect(db.select('SELECT row_id FROM ps_updated_rows ORDER BY row_id'), [
+        {'row_id': 'dictionary'},
+        {'row_id': 'no-dictionary'},
+      ]);
+      db.executeInTx('SELECT powersync_init()');
+      expect(db.select('SELECT * FROM ps_dictionaries'), isEmpty);
+    });
+
     test('migrates local checkpoint state to ps_kv', () async {
       db.execute(fixtures.expectedState[13]!);
       db.execute(r'''

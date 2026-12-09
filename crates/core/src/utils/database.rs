@@ -130,6 +130,10 @@ impl Statement {
         Ok(())
     }
 
+    pub fn column_type(&self, i: i32) -> ColumnType {
+        self.stmt.column_type(i)
+    }
+
     pub fn column_blob(&self, i: i32) -> Result<&[u8]> {
         self.stmt.column_blob(i).map_err(|e| self.map_error(e))
     }

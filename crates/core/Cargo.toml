@@ -27,7 +27,7 @@ rustc-hash = { version = "2.1", default-features = false }
 thiserror = { version = "2", default-features = false }
 serde_with = { version = "3.14.0", default-features = false, features = ["alloc", "macros"] }
 
-zstd-safe = { version = "7.2.4", default-features = false, features = ["zdict_builder"] }
+zstd-safe = { version = "7.2.4", default-features = false }
 
 [dependencies.uuid]
 version = "1.4.1"

@@ -133,3 +133,19 @@ interface BucketProgress {
   target_count: int
 }
 ```
+
+## Compressed row data
+
+Sync requests advertise `data_compression: true`. On BSON connections, the service may
+send `dictionary` lines with a globally unique UUID `id` and binary `dictionary` contents.
+Data chunks may set a default `dict`, and individual operations may override it with their
+own `dict`. A compressed operation uses binary `c` instead of plaintext `data`. Without
+a dictionary reference, `c` contains ordinary zstd frames. Each referenced dictionary
+must have been announced on the current connection, including after reconnecting.
+
+Compressed bytes are stored unchanged in `ps_oplog`. Dictionaries are persisted on first
+use in `ps_dictionaries`, separately for each bucket, with reference counts updated once
+per chunk. Unreferenced dictionaries are cleaned up before starting a new connection.
+Checkpoint application decompresses rows using the explicitly referenced dictionary;
+a corrupt frame or missing dictionary discards that bucket and closes the stream so it
+can be downloaded again. A failed apply is rolled back before recovery.

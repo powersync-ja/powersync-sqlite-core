@@ -36,7 +36,6 @@ pub struct DatabaseState {
     /// Cached put and delete statements for raw tables, used by the `sync_local` step of the sync
     /// client.
     pub inferred_schema_cache: InferredSchemaCache,
-    pub oplog_dictionaries: crate::sync::compression::DictionaryCache,
     pub current_transaction_id: Cell<Option<i64>>,
 }
 

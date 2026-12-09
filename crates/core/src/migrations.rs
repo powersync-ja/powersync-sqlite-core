@@ -583,12 +583,14 @@ ON CONFLICT(name) DO UPDATE SET
     if current_version < 15 && target_version >= 15 {
         local_db.exec_safe(
             c"\
-CREATE TABLE ps_oplog_dictionaries (
+CREATE TABLE ps_dictionaries (
   id INTEGER PRIMARY KEY,
-  bucket TEXT NOT NULL,
-  data BLOB NOT NULL
+  bucket_id INTEGER NOT NULL,
+  server_id BLOB NOT NULL,
+  ref_count INTEGER NOT NULL,
+  contents BLOB NOT NULL
 ) STRICT;
-CREATE INDEX ps_oplog_dictionaries_bucket ON ps_oplog_dictionaries(bucket);
+CREATE UNIQUE INDEX ps_dictionaries_bucket ON ps_dictionaries(bucket_id, server_id);
 ALTER TABLE ps_oplog RENAME TO ps_oplog_14;
 DROP INDEX ps_oplog_row;
 DROP INDEX ps_oplog_opid;
@@ -601,7 +603,7 @@ CREATE TABLE ps_oplog(
   key TEXT,
   data ANY,
   hash INTEGER NOT NULL,
-  dictionary_id INTEGER REFERENCES ps_oplog_dictionaries(id)) STRICT;
+  dictionary_id INTEGER REFERENCES ps_dictionaries(id)) STRICT;
 INSERT INTO ps_oplog(bucket, op_id, row_type, row_id, key, data, hash)
   SELECT bucket, op_id, row_type, row_id, key, data, hash FROM ps_oplog_14;
 DROP TABLE ps_oplog_14;
@@ -612,11 +614,11 @@ CREATE INDEX ps_oplog_key ON ps_oplog (bucket, key);
         )?;
         // Older extensions cannot decompress these frames. A downgrade forces a redownload of
         // affected buckets, preserving plaintext-only buckets and tracking rows for reconciliation.
-        // These statements intentionally require no functions introduced by this POC.
+        // These statements intentionally require no functions introduced by this migration.
         const DOWN_STATEMENTS: &[&str] = &[
-            "INSERT OR IGNORE INTO ps_updated_rows(row_type, row_id) SELECT row_type, row_id FROM ps_oplog WHERE bucket IN (SELECT bucket FROM ps_oplog WHERE dictionary_id IS NOT NULL)",
-            "UPDATE ps_buckets SET last_op = 0, last_applied_op = 0, add_checksum = 0, op_checksum = 0, count_at_last = 0, count_since_last = 0, downloaded_size = 0 WHERE id IN (SELECT bucket FROM ps_oplog WHERE dictionary_id IS NOT NULL)",
-            "DELETE FROM ps_oplog WHERE bucket IN (SELECT bucket FROM ps_oplog WHERE dictionary_id IS NOT NULL)",
+            "INSERT OR IGNORE INTO ps_updated_rows(row_type, row_id) SELECT row_type, row_id FROM ps_oplog WHERE bucket IN (SELECT bucket FROM ps_oplog WHERE typeof(data) = 'blob')",
+            "UPDATE ps_buckets SET last_op = 0, last_applied_op = 0, add_checksum = 0, op_checksum = 0, count_at_last = 0, count_since_last = 0, downloaded_size = 0 WHERE id IN (SELECT bucket FROM ps_oplog WHERE typeof(data) = 'blob')",
+            "DELETE FROM ps_oplog WHERE bucket IN (SELECT bucket FROM ps_oplog WHERE typeof(data) = 'blob')",
             "ALTER TABLE ps_oplog RENAME TO ps_oplog_15",
             "DROP INDEX ps_oplog_row",
             "DROP INDEX ps_oplog_opid",
@@ -627,7 +629,7 @@ CREATE INDEX ps_oplog_key ON ps_oplog (bucket, key);
             "CREATE INDEX ps_oplog_row ON ps_oplog (row_type, row_id)",
             "CREATE INDEX ps_oplog_opid ON ps_oplog (bucket, op_id)",
             "CREATE INDEX ps_oplog_key ON ps_oplog (bucket, key)",
-            "DROP TABLE ps_oplog_dictionaries",
+            "DROP TABLE ps_dictionaries",
             "DELETE FROM ps_migration WHERE id >= 15",
         ];
         let down = serialize_down_statements(DOWN_STATEMENTS)?;

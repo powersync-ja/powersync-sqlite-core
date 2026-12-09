@@ -138,6 +138,7 @@ struct StreamingSyncIteration {
     // that it has finished uploading changes.
     validated_but_not_applied: Option<OwnedCheckpoint>,
     diagnostics: Option<DiagnosticsCollector>,
+    dictionaries: super::compression::ConnectionDictionaries,
 }
 
 impl StreamingSyncIteration {
@@ -148,6 +149,7 @@ impl StreamingSyncIteration {
         state: Weak<DatabaseState>,
         event: &mut ActiveEvent,
     ) -> Result<Self> {
+        super::compression::cleanup(db)?;
         let mut status = SyncStatusContainer::new();
         let prepared_request =
             Self::prepare_request(db, &adapter, &mut status, &mut options, event)?;
@@ -161,6 +163,7 @@ impl StreamingSyncIteration {
             target: SyncTarget::BeforeCheckpoint(prepared_request),
             validated_but_not_applied: Default::default(),
             diagnostics: diagnostics,
+            dictionaries: Default::default(),
         })
     }
 
@@ -234,17 +237,31 @@ impl StreamingSyncIteration {
                 self.handle_sync_local_result(Some(priority), result, &target.checkpoint, event)?
             }
             SyncLine::Data(mut data_line) => {
-                let state = self
-                    .state
-                    .upgrade()
-                    .ok_or_else(|| PowerSyncError::state_error("Database closed"))?;
                 insert_bucket_operations(
                     &self.adapter,
                     &mut data_line,
                     source.len(),
-                    &state.oplog_dictionaries,
+                    &self.dictionaries,
                 )?;
                 SyncStateMachineTransition::DataLineSaved { line: data_line }
+            }
+            SyncLine::Dictionary(dictionary) => {
+                if !matches!(source, super::line::SyncLineSource::Binary(_)) {
+                    return Err(PowerSyncError::argument_error("Dictionaries require BSON"));
+                }
+                let bytes = dictionary.dictionary;
+                let numeric_id = zstd_safe::get_dict_id_from_dict(bytes).map(|id| id.get());
+                if !matches!(numeric_id, Some(32768..=2147483647)) {
+                    return Err(PowerSyncError::argument_error("Invalid zstd dictionary id"));
+                }
+                if let Some(previous) = self.dictionaries.0.get(&dictionary.id) {
+                    if previous != bytes {
+                        return Err(PowerSyncError::argument_error(
+                            "Dictionary id reused with different contents",
+                        ));
+                    }
+                }
+                SyncStateMachineTransition::DictionaryReceived(dictionary)
             }
             SyncLine::KeepAlive(token) => {
                 self.adapter.increase_ttl(&self.options.active_streams)?;
@@ -296,6 +313,11 @@ impl StreamingSyncIteration {
         transition: SyncStateMachineTransition,
     ) -> bool {
         match transition {
+            SyncStateMachineTransition::DictionaryReceived(dictionary) => {
+                self.dictionaries
+                    .0
+                    .insert(dictionary.id, dictionary.dictionary.to_vec());
+            }
             SyncStateMachineTransition::StartTrackingCheckpoint {
                 progress,
                 updated_target,
@@ -461,6 +483,9 @@ impl StreamingSyncIteration {
 
         let result = self.sync_local(&checkpoint, None)?;
         Ok(match result {
+            SyncLocalResult::DecompressionFailure => {
+                SyncStateMachineTransition::CloseIteration(Default::default())
+            }
             SyncLocalResult::ChangesApplied { timestamp } => {
                 event.instructions.push(Instruction::LogLine {
                     severity: LogSeverity::DEBUG,
@@ -728,6 +753,13 @@ impl StreamingSyncIteration {
         event: &mut ActiveEvent<'_>,
     ) -> Result<SyncStateMachineTransition<'a>> {
         Ok(match result {
+            SyncLocalResult::DecompressionFailure => {
+                event.instructions.push(Instruction::LogLine {
+                    severity: LogSeverity::WARNING,
+                    line: "Could not decompress oplog data; re-syncing bucket".into(),
+                });
+                SyncStateMachineTransition::CloseIteration(Default::default())
+            }
             SyncLocalResult::ChecksumFailure(checkpoint_result) => {
                 // This means checksums failed. Start again with a new checkpoint.
                 // TODO: better back-off
@@ -846,6 +878,7 @@ impl StreamingSyncIteration {
             buckets: requests,
             include_checksum: true,
             raw_data: true,
+            data_compression: true,
             // Clients are not supposed to set this field, but old versions of the PowerSync service
             // will break if it's not set and the SDK requests sync data as BSON.
             // For details, see https://github.com/powersync-ja/powersync-service/pull/332
@@ -1068,6 +1101,7 @@ impl OwnedCheckpoint {
 /// SQLite errors, a property we need for compatibility with e.g. WA-sqlite, where the VFS can
 /// return `BUSY` errors and the SQLite library automatically retries running statements.
 enum SyncStateMachineTransition<'a> {
+    DictionaryReceived(super::line::DictionaryLine<'a>),
     StartTrackingCheckpoint {
         progress: SyncDownloadProgress,
         updated_target: SyncTarget,

@@ -1,142 +1,105 @@
-//! Local-only oplog compression. The sync protocol still carries ordinary JSON.
-use alloc::{collections::BTreeMap, rc::Rc, string::String, vec, vec::Vec};
-use core::cell::RefCell;
-
-use powersync_sqlite_nostd::Destructor;
-use zstd_safe::{CCtx, CDict, DCtx, DDict};
-
+//! Server-provided dictionaries and decompression of persisted oplog data.
+use super::line::DictionaryId;
 use crate::{
     error::{PowerSyncError, Result},
     utils::database::Database,
 };
+use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
+use powersync_sqlite_nostd::Destructor;
+use zstd_safe::{DCtx, DDict, InBuffer, OutBuffer};
 
-use super::line::{DataLine, OpType, OplogData};
-
-const MAX_DICTIONARY_SIZE: usize = 8 * 1024;
-const MIN_DICTIONARY_SIZE: usize = 256;
-const MIN_SAMPLES: usize = 8;
-// Keep the dictionary small relative to its training set.
-const TRAINING_RATIO: usize = 16;
-const COMPRESSION_LEVEL: i32 = 6;
-
-pub struct Dictionary {
-    pub id: i64,
-    compression: CDict<'static>,
-    decompression: DDict<'static>,
-}
-
-/// Cache prepared dictionaries by contents, so rollback (and reuse of a dictionary row id) cannot
-/// leave a stale dictionary in the connection cache. No eviction is needed for this POC.
+/// Scoped to a single sync connection. An id must be announced again after reconnecting.
 #[derive(Default)]
-pub struct DictionaryCache(RefCell<BTreeMap<Vec<u8>, Rc<Dictionary>>>);
+pub struct ConnectionDictionaries(pub BTreeMap<DictionaryId, Vec<u8>>);
 
-impl DictionaryCache {
-    fn prepare(&self, id: i64, bytes: &[u8]) -> Rc<Dictionary> {
-        let mut cache = self.0.borrow_mut();
-        if let Some(dict) = cache.get(bytes) {
-            // A rolled-back dictionary can be recreated with the same bytes but another row id.
-            if dict.id == id {
-                return dict.clone();
-            }
-        }
-        let dictionary = Rc::new(Dictionary {
-            id,
-            compression: CDict::create(bytes, COMPRESSION_LEVEL),
-            decompression: DDict::create(bytes),
-        });
-        cache.insert(bytes.to_vec(), dictionary.clone());
-        dictionary
-    }
-
-    pub fn load(&self, db: Database, id: i64) -> Result<Rc<Dictionary>> {
-        let stmt = db.prepare_v2("SELECT data FROM ps_oplog_dictionaries WHERE id = ?")?;
-        stmt.bind_int64(1, id)?;
-        if !stmt.step()? {
-            return Err(PowerSyncError::state_error("Missing oplog dictionary"));
-        }
-        Ok(self.prepare(id, stmt.column_blob(0)?))
-    }
-
-    /// Reuse a persisted bucket dictionary, or train on PUT data from this chunk only. Small
-    /// chunks (and samples rejected by zstd's trainer) stay as uncompressed JSON until a later chunk.
-    pub fn for_chunk(&self, db: Database, chunk: &DataLine<'_>) -> Result<Option<Rc<Dictionary>>> {
-        let existing = db.prepare_v2(
-            "SELECT id, data FROM ps_oplog_dictionaries WHERE bucket = ? ORDER BY id DESC LIMIT 1",
-        )?;
-        existing.bind_text(1, &chunk.bucket, Destructor::STATIC)?;
-        if existing.step()? {
-            return Ok(Some(
-                self.prepare(existing.column_int64(0), existing.column_blob(1)?),
+impl ConnectionDictionaries {
+    pub fn validate(&self, id: DictionaryId) -> Result<()> {
+        if !self.0.contains_key(&id) {
+            return Err(PowerSyncError::argument_error(
+                "Dictionary was not received on this connection",
             ));
         }
+        Ok(())
+    }
 
-        let samples: Vec<&[u8]> = chunk
-            .data
-            .iter()
-            .filter_map(|op| {
-                if op.op != OpType::PUT {
-                    return None;
-                }
-                match &op.data {
-                    Some(OplogData::Json { data }) if !data.is_empty() => Some(data.as_bytes()),
-                    _ => None,
-                }
-            })
-            .collect();
-        let total: usize = samples.iter().map(|s| s.len()).sum();
-        if samples.len() < MIN_SAMPLES || total < MIN_DICTIONARY_SIZE * TRAINING_RATIO {
-            return Ok(None);
-        }
-        let sizes: Vec<usize> = samples.iter().map(|s| s.len()).collect();
-        let samples = samples.concat();
-        let mut bytes = vec![0; (total / TRAINING_RATIO).min(MAX_DICTIONARY_SIZE)];
-        let Ok(size) = zstd_safe::train_from_buffer(&mut bytes[..], &samples, &sizes) else {
-            return Ok(None);
-        };
-        bytes.truncate(size);
-
-        let insert = db.prepare_v2(
-            "INSERT INTO ps_oplog_dictionaries(bucket, data) VALUES (?, ?) RETURNING id",
+    pub fn persist(&self, db: Database, bucket: i64, id: DictionaryId) -> Result<i64> {
+        self.validate(id)?;
+        let contents = &self.0[&id];
+        // Never cache local row ids: transactions may roll back, reusing ids for other dictionaries.
+        let existing = db.prepare_v2(
+            "SELECT id, contents FROM ps_dictionaries WHERE bucket_id = ? AND server_id = ?",
         )?;
-        insert.bind_text(1, &chunk.bucket, Destructor::STATIC)?;
-        insert.bind_blob(2, &bytes, Destructor::STATIC)?;
+        existing.bind_int64(1, bucket)?;
+        existing.bind_blob(2, &id.0, Destructor::STATIC)?;
+        if existing.step()? {
+            if existing.column_blob(1)? != contents {
+                return Err(PowerSyncError::argument_error(
+                    "Dictionary id reused with different contents",
+                ));
+            }
+            return Ok(existing.column_int64(0));
+        }
+        let insert = db.prepare_v2("INSERT INTO ps_dictionaries(bucket_id, server_id, ref_count, contents) VALUES (?, ?, 0, ?) RETURNING id")?;
+        insert.bind_int64(1, bucket)?;
+        insert.bind_blob(2, &id.0, Destructor::STATIC)?;
+        insert.bind_blob(3, contents, Destructor::STATIC)?;
         if !insert.step()? {
             return Err(PowerSyncError::unknown_internal());
         }
-        let id = insert.column_int64(0);
+        let result = insert.column_int64(0);
         insert.exec()?;
-        Ok(Some(self.prepare(id, &bytes)))
+        Ok(result)
     }
 }
 
-impl Dictionary {
-    pub fn compress(&self, context: &mut CCtx<'_>, data: &str) -> Result<Vec<u8>> {
-        let mut bytes = vec![0; zstd_safe::compress_bound(data.len())];
-        let size = context
-            .compress_using_cdict(&mut bytes[..], data.as_bytes(), &self.compression)
-            .map_err(zstd_error)?;
-        bytes.truncate(size);
-        Ok(bytes)
+pub fn load_dictionary(db: Database, id: i64) -> Result<Option<Rc<DDict<'static>>>> {
+    let stmt = db.prepare_v2("SELECT contents FROM ps_dictionaries WHERE id = ?")?;
+    stmt.bind_int64(1, id)?;
+    if !stmt.step()? {
+        return Ok(None);
     }
+    Ok(DDict::try_create(stmt.column_blob(0)?).map(Rc::new))
+}
 
-    pub fn decompress(&self, context: &mut DCtx<'_>, data: &[u8]) -> Result<String> {
-        let size = zstd_safe::get_frame_content_size(data)
-            .ok()
-            .flatten()
-            .and_then(|s| usize::try_from(s).ok())
-            .ok_or_else(|| PowerSyncError::state_error("Invalid compressed oplog frame size"))?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
-            .map_err(|_| PowerSyncError::state_error("Oplog data too large"))?;
-        bytes.resize(size, 0);
-        let actual = context
-            .decompress_using_ddict(&mut bytes[..], data, &self.decompression)
-            .map_err(zstd_error)?;
-        bytes.truncate(actual);
-        String::from_utf8(bytes)
-            .map_err(|_| PowerSyncError::state_error("Invalid UTF-8 in compressed oplog data"))
+/// Streaming decoding supports concatenated frames and frames without a declared content size.
+/// Bound the decoder window and grow output in small increments instead of trusting frame sizes.
+pub fn decompress(data: &[u8], dictionary: Option<&DDict<'_>>) -> Result<String> {
+    let mut context = DCtx::create();
+    context
+        .set_parameter(zstd_safe::DParameter::WindowLogMax(27))
+        .map_err(zstd_error)?;
+    if let Some(dictionary) = dictionary {
+        context.ref_ddict(dictionary).map_err(zstd_error)?;
     }
+    let mut input = InBuffer { src: data, pos: 0 };
+    let mut bytes = Vec::new();
+    loop {
+        let mut buffer = [0; 8192];
+        let mut output = OutBuffer::around(&mut buffer[..]);
+        let before = input.pos;
+        let remaining = context
+            .decompress_stream(&mut output, &mut input)
+            .map_err(zstd_error)?;
+        let written = output.pos();
+        bytes
+            .try_reserve(written)
+            .map_err(|_| PowerSyncError::state_error("Oplog data too large"))?;
+        bytes.extend_from_slice(&buffer[..written]);
+        if remaining == 0 && input.pos == data.len() {
+            break;
+        }
+        if before == input.pos && written == 0 {
+            return Err(PowerSyncError::state_error(
+                "Incomplete compressed oplog data",
+            ));
+        }
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| PowerSyncError::state_error("Invalid UTF-8 in compressed oplog data"))
+}
+
+pub fn cleanup(db: Database) -> Result<()> {
+    db.exec_safe(c"DELETE FROM ps_dictionaries WHERE ref_count = 0")
 }
 
 fn zstd_error(code: usize) -> PowerSyncError {
@@ -144,4 +107,52 @@ fn zstd_error(code: usize) -> PowerSyncError {
         "Oplog zstd error: {}",
         zstd_safe::get_error_name(code)
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const PLAIN: &[u8] = include_bytes!("../../tests/fixtures/plain.zstd");
+    const ROW: &[u8] = include_bytes!("../../tests/fixtures/row1.zstd");
+    const DICTIONARY: &[u8] = include_bytes!("../../tests/fixtures/dictionary1.bin");
+
+    #[test]
+    fn decode_frames_with_and_without_dictionaries() {
+        assert_eq!(
+            decompress(PLAIN, None).unwrap(),
+            r#"{"col":"no dictionary"}"#
+        );
+        let dictionary = DDict::create(DICTIONARY);
+        assert_eq!(
+            decompress(ROW, Some(&dictionary)).unwrap(),
+            r#"{"col":"compressed 1 café 世界"}"#
+        );
+        assert!(decompress(ROW, None).is_err());
+    }
+
+    #[test]
+    fn decode_unknown_sizes_and_concatenated_frames() {
+        let unknown = include_bytes!("../../tests/fixtures/unknown-size.zstd");
+        assert_eq!(
+            decompress(unknown, None).unwrap(),
+            r#"{"col":"no dictionary"}"#
+        );
+        assert_eq!(
+            decompress(&[PLAIN, PLAIN].concat(), None).unwrap(),
+            [r#"{"col":"no dictionary"}"#, r#"{"col":"no dictionary"}"#].concat()
+        );
+    }
+
+    #[test]
+    fn reject_empty_truncated_and_corrupt_frames() {
+        assert!(decompress(&[], None).is_err());
+        assert!(decompress(&PLAIN[..PLAIN.len() - 1], None).is_err());
+        assert!(decompress(b"not zstd", None).is_err());
+        let wrong = DDict::create(include_bytes!("../../tests/fixtures/dictionary2.bin"));
+        // The protocol chooses the dictionary. The dictionaries deliberately share numeric ids.
+        assert_ne!(
+            decompress(ROW, Some(&wrong)).ok(),
+            decompress(ROW, Some(&DDict::create(DICTIONARY))).ok()
+        );
+    }
 }

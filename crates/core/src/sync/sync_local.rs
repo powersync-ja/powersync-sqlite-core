@@ -37,6 +37,7 @@ pub struct SyncOperation<'a> {
     schema: ParsedDatabaseSchema<'a>,
     pub partial: Option<PartialSyncOperation<'a>>,
     time: TimestampMicros,
+    pub failed_bucket: Option<i64>,
 }
 
 impl<'a> SyncOperation<'a> {
@@ -52,6 +53,7 @@ impl<'a> SyncOperation<'a> {
             schema: ParsedDatabaseSchema::new(),
             partial,
             time,
+            failed_bucket: None,
         }
     }
 
@@ -92,6 +94,19 @@ WHERE target.key = '{TARGET_CHECKPOINT_REQUEST_ID_KEY}'
     }
 
     pub fn apply(&mut self) -> Result<bool> {
+        // A corrupt frame may be discovered after other rows were written. Undo the entire apply
+        // before dropping its bucket, so no part of an invalid checkpoint is published.
+        self.failed_bucket = None;
+        self.db.exec_safe(c"SAVEPOINT powersync_apply")?;
+        let result = self.apply_inner();
+        if result.is_err() || self.failed_bucket.is_some() {
+            self.db.exec_safe(c"ROLLBACK TO powersync_apply")?;
+        }
+        self.db.exec_safe(c"RELEASE powersync_apply")?;
+        result
+    }
+
+    fn apply_inner(&mut self) -> Result<bool> {
         let guard = self.state.sync_local_guard();
 
         if !self.can_apply_sync_changes()? {
@@ -107,26 +122,46 @@ WHERE target.key = '{TARGET_CHECKPOINT_REQUEST_ID_KEY}'
         let mut untyped_delete_statement: Option<Statement> = None;
         let mut untyped_insert_statement: Option<Statement> = None;
 
-        // Resolve each dictionary id once per apply. The connection cache retains the prepared
-        // zstd dictionaries across chunks and sync_local calls, keyed by immutable contents.
+        // Resolve each dictionary id once per apply. Prepared dictionaries are scoped to this
+        // transaction, so dictionary row ids can safely be reused after rollback.
         let mut dictionaries = BTreeMap::new();
-        let mut decompressor = zstd_safe::DCtx::create();
         while statement.step()? {
             let type_name = statement.column_text(0)?;
             let id = statement.column_text(1)?;
             let decompressed;
-            let data = if let Some(dictionary_id) =
-                statement.column_nullable(3, || Ok(statement.column_int64(3)))?
-            {
-                let dictionary = match dictionaries.entry(dictionary_id) {
-                    alloc::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                    alloc::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(self.state.oplog_dictionaries.load(self.db, dictionary_id)?)
-                    }
+            let data = if statement.column_type(2) == sqlite::ColumnType::Blob {
+                let dictionary = if let Some(dictionary_id) =
+                    statement.column_nullable(3, || Ok(statement.column_int64(3)))?
+                {
+                    let dictionary = match dictionaries.entry(dictionary_id) {
+                        alloc::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        alloc::collections::btree_map::Entry::Vacant(entry) => {
+                            // SQLite failures must propagate for retry, rather than discarding a
+                            // bucket. Only a missing or invalid dictionary means corrupt data.
+                            let Some(dictionary) =
+                                super::compression::load_dictionary(self.db, dictionary_id)?
+                            else {
+                                self.failed_bucket = Some(statement.column_int64(4));
+                                return Ok(false);
+                            };
+                            entry.insert(dictionary)
+                        }
+                    };
+                    Some(&**dictionary)
+                } else {
+                    None
                 };
-                decompressed =
-                    dictionary.decompress(&mut decompressor, statement.column_blob(2)?)?;
-                Ok(decompressed.as_str())
+                let decoded = super::compression::decompress(statement.column_blob(2)?, dictionary);
+                match decoded {
+                    Ok(value) => {
+                        decompressed = value;
+                        Ok(decompressed.as_str())
+                    }
+                    Err(_) => {
+                        self.failed_bucket = Some(statement.column_int64(4));
+                        return Ok(false);
+                    }
+                }
             } else {
                 statement.column_text(2)
             };
@@ -228,7 +263,8 @@ SELECT
     b.row_type,
     b.row_id,
     latest.data,
-    latest.dictionary_id
+    latest.dictionary_id,
+    latest.bucket
     FROM updated_rows b
     LEFT JOIN ps_oplog latest ON latest.rowid = (
         SELECT iif(max(r.op_id), r.rowid, null)
@@ -263,7 +299,8 @@ SELECT
     b.row_type,
     b.row_id,
     latest.data,
-    latest.dictionary_id
+    latest.dictionary_id,
+    latest.bucket
     FROM updated_rows b
     LEFT JOIN ps_oplog latest ON latest.rowid = (
         -- 3. For each unique row, select the data from the latest oplog entry.
