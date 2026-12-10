@@ -36,7 +36,7 @@ This document describes how builds of the PowerSync SQLite core extension are co
 
 ## Zstandard build
 
-Repository builds use a local patch of `zstd-safe` from `vendor/` so the wrapper
+Repository builds use a local patch of `zstd-safe` 8.4.0 from `vendor/` so the wrapper
 respects `no_std` on WASM. Its upstream `zstd-sys` dependency enables `thin`,
 which reduces decoder variants and inlining, disables BMI2 dispatch, and strips
 zstd error descriptions, trading decoding speed for a smaller library.

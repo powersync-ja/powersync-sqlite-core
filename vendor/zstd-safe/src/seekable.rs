@@ -40,6 +40,8 @@ impl core::fmt::Display for FrameIndexTooLargeError {
 /// to start a new compression operation call `init()`.
 pub struct SeekableCStream(NonNull<zstd_sys::ZSTD_seekable_CStream>);
 
+// Safety: the stream is an owned heap allocation with no thread-local state,
+// and every method that advances it takes `&mut self`.
 unsafe impl Send for SeekableCStream {}
 unsafe impl Sync for SeekableCStream {}
 
@@ -74,14 +76,14 @@ impl SeekableCStream {
     ///
     /// Call this to initialize a `SeekableCStream` object for a new compression operation.
     /// - `max_frame_size` indicates the size at which to automatically start a new seekable
-    /// frame. `max_frame_size == 0` implies the default maximum size. Smaller frame sizes allow
-    /// faster decompression of small segments, since retrieving a single byte requires
-    /// decompression of the full frame where the byte belongs. In general, size the frames
-    /// to roughly correspond to the access granularity (when it's known). But small sizes
-    /// also reduce compression ratio. Avoid really tiny frame sizes (< 1 KB), that would
-    /// hurt compression ratio considerably.
+    ///   frame. `max_frame_size == 0` implies the default maximum size. Smaller frame sizes allow
+    ///   faster decompression of small segments, since retrieving a single byte requires
+    ///   decompression of the full frame where the byte belongs. In general, size the frames
+    ///   to roughly correspond to the access granularity (when it's known). But small sizes
+    ///   also reduce compression ratio. Avoid really tiny frame sizes (< 1 KB), that would
+    ///   hurt compression ratio considerably.
     /// - `checksum_flag` indicates whether or not the seek table should include frame
-    /// checksums on the uncompressed data for verification.
+    ///   checksums on the uncompressed data for verification.
     ///
     /// Returns a size hint for input to provide for compression, or an error code.
     pub fn init(
@@ -188,6 +190,8 @@ impl Drop for SeekableCStream {
 /// afterward into a seekable archive.
 pub struct FrameLog(NonNull<zstd_sys::ZSTD_frameLog>);
 
+// Safety: as for `SeekableCStream` - owned, not thread-bound, and only mutated
+// through `&mut self`.
 unsafe impl Send for FrameLog {}
 unsafe impl Sync for FrameLog {}
 
@@ -281,6 +285,8 @@ pub struct Seekable<'a>(
     Poison,
 );
 
+// Safety: as for `SeekableCStream`. Note the decompression methods, which do
+// drive the C context, all take `&mut self`.
 unsafe impl Send for Seekable<'_> {}
 unsafe impl Sync for Seekable<'_> {}
 
@@ -533,11 +539,6 @@ pub struct AdvancedSeekable<'a, F> {
     // We can't use a Box since it'd break rust aliasing rules when calling
     // advanced_read/advanced_seek through the C code.
     src: *mut AdvancedSource<F>,
-    // The context that `init_advanced()` pointed at `src`. `DerefMut` lets
-    // safe code swap `inner` for another `Seekable`, so `drop()` compares it
-    // against this before freeing `src`.
-    // See https://github.com/gyscos/zstd-rs/issues/366.
-    ctx: NonNull<zstd_sys::ZSTD_seekable>,
 }
 
 /// What `advanced_read` and `advanced_seek` receive as `opaque`.
@@ -557,26 +558,26 @@ impl<F> std::panic::RefUnwindSafe for AdvancedSource<F> where
 }
 
 #[cfg(feature = "std")]
+// Safety: this owns both the `Seekable`, which is `Send`, and the `F` behind
+// `src`, so it can move between threads exactly when `F` can.
 unsafe impl<F> Send for AdvancedSeekable<'_, F> where F: Send {}
 #[cfg(feature = "std")]
+// Safety: `F` is only ever reached from the C callbacks, which run under the
+// `&mut self` methods, so a shared reference here never touches it. The `F:
+// Sync` bound is more than that needs.
 unsafe impl<F> Sync for AdvancedSeekable<'_, F> where F: Sync {}
 
+/// Only `Deref` is implemented, deliberately: handing out a `&mut Seekable`
+/// would let safe code `mem::swap()` the inner context out of here, leaving the
+/// swapped-out context holding a pointer to a `src` that this struct still owns
+/// and frees on drop. See https://github.com/gyscos/zstd-rs/issues/366.
+/// The `&mut self` methods are re-exposed above instead.
 #[cfg(feature = "std")]
 impl<'a, F> core::ops::Deref for AdvancedSeekable<'a, F> {
     type Target = Seekable<'a>;
 
     fn deref(&self) -> &Self::Target {
         &self.inner
-    }
-}
-
-/// Calling `decompress()` or `decompress_frame()` through this, rather than on
-/// the `AdvancedSeekable` itself, still reports a panic from the source as an
-/// error, but does not propagate it.
-#[cfg(feature = "std")]
-impl<'a, F> core::ops::DerefMut for AdvancedSeekable<'a, F> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inner
     }
 }
 
@@ -590,7 +591,6 @@ impl<'a, F> AdvancedSeekable<'a, F> {
         dst: &mut C,
         offset: u64,
     ) -> SafeResult {
-        self.forget_panic();
         let result = self.inner.decompress(dst, offset);
         self.resume_panic();
         result
@@ -604,39 +604,17 @@ impl<'a, F> AdvancedSeekable<'a, F> {
         dst: &mut C,
         frame_index: u32,
     ) -> SafeResult {
-        self.forget_panic();
         let result = self.inner.decompress_frame(dst, frame_index);
         self.resume_panic();
         result
-    }
-
-    /// Drops a panic left over from a call made through `DerefMut`, which was
-    /// reported as an error then, so it doesn't resurface from this call.
-    fn forget_panic(&mut self) {
-        if self.owns_src() {
-            // Safety: see `resume_panic()`.
-            unsafe { (*self.src).panic = None };
-        }
-    }
-
-    /// Whether the context that calls back into `src` is still `inner`.
-    ///
-    /// If it was swapped out through `DerefMut`, it may be in use elsewhere,
-    /// even on another thread, so `src` must be left alone.
-    fn owns_src(&self) -> bool {
-        self.inner.0 == self.ctx
     }
 
     /// Resumes a panic caught in `advanced_read` or `advanced_seek`.
     ///
     /// To be called after every C call that may use these callbacks.
     fn resume_panic(&mut self) {
-        if !self.owns_src() {
-            return;
-        }
         // Safety: `src` is valid until drop, and only the callbacks access it;
-        // none is running, since the C code has returned, and no other context
-        // calls into it (see `owns_src()`).
+        // none is running, since the C code has returned.
         if let Some(panic) = unsafe { (*self.src).panic.take() } {
             std::panic::resume_unwind(panic);
         }
@@ -647,17 +625,8 @@ impl<'a, F> AdvancedSeekable<'a, F> {
 impl<'a, F> Drop for AdvancedSeekable<'a, F> {
     fn drop(&mut self) {
         use std::boxed::Box;
-        // `DerefMut` hands out a `&mut Seekable`, so safe code may have
-        // swapped the context that calls back into `src` out of `inner`; it
-        // would then still be alive somewhere else. Only free `src` if that
-        // context is still ours, and leak it otherwise: a leak is safe, a
-        // use-after-free is not. Two live contexts never share an address, so
-        // finding it in `inner` means nothing else can call into `src`.
-        if self.owns_src() {
-            // Safety: `src` comes from `Box::into_raw` in `init_advanced()`,
-            // and the only context that knows it is about to be freed.
-            let _: Box<AdvancedSource<F>> = unsafe { Box::from_raw(self.src) };
-        }
+        // this drops the box
+        let _: Box<AdvancedSource<F>> = unsafe { Box::from_raw(self.src) };
     }
 }
 
@@ -693,7 +662,6 @@ impl<'a> Seekable<'a> {
         // panics, dropping it takes the box back rather than leaking it (and
         // whatever `F` holds, like a file descriptor).
         let mut seekable = AdvancedSeekable {
-            ctx: self.0,
             inner: self,
             src: opaque,
         };
@@ -722,9 +690,9 @@ impl<'a> Seekable<'a> {
 /// here, reported to zstd as a failure, and resumed by
 /// `AdvancedSeekable::resume_panic()` once the C code has returned.
 ///
-/// Only the first panic is kept: one may still be pending, from a call made
-/// through `DerefMut` or from an earlier callback in the same call, and any
-/// later one is leaked. Dropping a payload runs arbitrary code, which could
+/// Only the first panic is kept: if zstd called back again after a failure,
+/// within the same call, one would still be pending, and any later one is
+/// leaked. Dropping a payload runs arbitrary code, which could
 /// panic too, and nothing may unwind from here.
 ///
 /// Returns a non-negative value in case of success, and a negative value in case of failure.
@@ -818,6 +786,7 @@ impl core::fmt::Display for SeekTableCreateError {
 
 pub struct SeekTable(NonNull<zstd_sys::ZSTD_seekTable>);
 
+// Safety: a seek table is built once and only read afterwards.
 unsafe impl Send for SeekTable {}
 unsafe impl Sync for SeekTable {}
 
@@ -940,5 +909,68 @@ impl Drop for SeekTable {
         unsafe {
             zstd_sys::ZSTD_seekTable_free(self.0.as_ptr());
         }
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::{advanced_read, AdvancedSource};
+    use std::boxed::Box;
+    use std::io::{Read, Result};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    /// zstd stops at the first failed callback, but nothing in the callback
+    /// relies on that: a second panic must not drop the pending payload in
+    /// there, since its destructor could panic and abort the process.
+    #[test]
+    fn second_panic_in_one_call_does_not_drop_the_first() {
+        // A panic payload that panics when dropped, while armed.
+        struct Bomb(Arc<AtomicBool>);
+        impl Drop for Bomb {
+            fn drop(&mut self) {
+                if self.0.load(Ordering::SeqCst) {
+                    panic!("payload dropped");
+                }
+            }
+        }
+
+        struct Reader(Arc<AtomicBool>);
+        impl Read for Reader {
+            fn read(&mut self, _: &mut [u8]) -> Result<usize> {
+                std::panic::panic_any(Bomb(self.0.clone()))
+            }
+        }
+
+        let armed = Arc::new(AtomicBool::new(true));
+        let source = Box::into_raw(Box::new(AdvancedSource {
+            src: Box::new(Reader(armed.clone())),
+            panic: None,
+        }));
+        let mut buffer = [0u8; 8];
+        for _ in 0..2 {
+            // Safety: `source` points to an `AdvancedSource<Reader>`, and
+            // `buffer` is valid for its length.
+            let code = unsafe {
+                advanced_read::<Reader>(
+                    source.cast(),
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                )
+            };
+            assert!(code < 0);
+        }
+
+        // Safety: from `Box::into_raw` above, and no longer used by anything.
+        let source = unsafe { Box::from_raw(source) };
+        armed.store(false, Ordering::SeqCst);
+        assert!(source
+            .panic
+            .as_ref()
+            .unwrap()
+            .downcast_ref::<Bomb>()
+            .is_some());
     }
 }
