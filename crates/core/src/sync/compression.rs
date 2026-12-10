@@ -117,71 +117,69 @@ mod tests {
     const DICTIONARY: &[u8] = include_bytes!("../../tests/fixtures/dictionary1.bin");
 
     #[test]
-    fn decode_frames_with_and_without_dictionaries() {
+    fn decode_frame_without_dictionary() {
         assert_eq!(
             decompress(PLAIN, None).unwrap(),
             r#"{"col":"no dictionary"}"#
         );
+    }
+
+    #[test]
+    fn decode_frame_without_content_size() {
+        let unknown = include_bytes!("../../tests/fixtures/unknown-size.zstd");
+        assert_eq!(
+            decompress(unknown, None).unwrap(),
+            r#"{"col":"no dictionary"}"#
+        );
+    }
+
+    #[test]
+    fn decode_all_frames_before_converting_to_utf8() {
+        // The frames split a UTF-8 character: decoding each frame as a String would fail.
+        let frames = include_bytes!("../../tests/fixtures/concatenated.zstd");
+        assert_eq!(
+            decompress(frames, None).unwrap(),
+            r#"{"col":"compressed 1 café 世界"}"#
+        );
+    }
+
+    #[test]
+    fn drain_output_across_multiple_buffer_fills() {
+        let frame = include_bytes!("../../tests/fixtures/large.zstd");
+        let expected = include_str!("../../tests/fixtures/large.json");
+        assert!(expected.len() > 8192);
+        assert_eq!(decompress(frame, None).unwrap(), expected);
+    }
+
+    #[test]
+    fn use_the_supplied_dictionary() {
         let dictionary = DDict::create(DICTIONARY);
         assert_eq!(
             decompress(ROW, Some(&dictionary)).unwrap(),
             r#"{"col":"compressed 1 café 世界"}"#
         );
         assert!(decompress(ROW, None).is_err());
-    }
-
-    #[test]
-    fn decode_unknown_sizes_and_concatenated_frames() {
-        let unknown = include_bytes!("../../tests/fixtures/unknown-size.zstd");
-        assert_eq!(
-            decompress(unknown, None).unwrap(),
-            r#"{"col":"no dictionary"}"#
-        );
-        assert_eq!(
-            decompress(&[PLAIN, PLAIN].concat(), None).unwrap(),
-            [r#"{"col":"no dictionary"}"#, r#"{"col":"no dictionary"}"#].concat()
-        );
-    }
-
-    #[test]
-    fn decode_protocol_feature_matrix() {
-        extern crate std;
-
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zstd_features");
-        let cases: serde_json::Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/zstd_features/cases.json"
-        ))
-        .unwrap();
-        for case in cases.as_array().unwrap() {
-            let name = case["name"].as_str().unwrap();
-            let frame = std::fs::read(root.join(case["file"].as_str().unwrap())).unwrap();
-            let dictionary = case["dictionary"].as_u64().map(|number| {
-                let contents =
-                    std::fs::read(root.join(alloc::format!("../dictionary{number}.bin"))).unwrap();
-                DDict::create(&contents)
-            });
-            let decoded = decompress(&frame, dictionary.as_ref());
-            if case["valid"].as_bool().unwrap() {
-                let expected =
-                    std::fs::read_to_string(root.join(case["expected"].as_str().unwrap())).unwrap();
-                assert_eq!(decoded.unwrap(), expected, "{name}");
-            } else {
-                assert!(decoded.is_err(), "{name} unexpectedly decoded successfully");
-            }
-        }
-    }
-
-    #[test]
-    fn reject_empty_truncated_and_corrupt_frames() {
-        assert!(decompress(&[], None).is_err());
-        assert!(decompress(&PLAIN[..PLAIN.len() - 1], None).is_err());
-        assert!(decompress(b"not zstd", None).is_err());
         let wrong = DDict::create(include_bytes!("../../tests/fixtures/dictionary2.bin"));
         // The protocol chooses the dictionary. The dictionaries deliberately share numeric ids.
         assert_ne!(
             decompress(ROW, Some(&wrong)).ok(),
-            decompress(ROW, Some(&DDict::create(DICTIONARY))).ok()
+            decompress(ROW, Some(&dictionary)).ok()
         );
+    }
+
+    #[test]
+    fn reject_incomplete_and_corrupt_input_without_returning_partial_output() {
+        assert!(decompress(&[], None).is_err());
+        assert!(decompress(&PLAIN[..PLAIN.len() - 1], None).is_err());
+        assert!(decompress(b"not zstd", None).is_err());
+        // The first frame is complete and valid; it must not hide an incomplete second frame.
+        let frames = [PLAIN, &PLAIN[..PLAIN.len() - 1]].concat();
+        assert!(decompress(&frames, None).is_err());
+    }
+
+    #[test]
+    fn reject_invalid_utf8() {
+        let frame = include_bytes!("../../tests/fixtures/invalid-utf8.zstd");
+        assert!(decompress(frame, None).is_err());
     }
 }

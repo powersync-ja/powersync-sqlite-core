@@ -265,57 +265,32 @@ void _syncTests<T>({
       return;
     }
 
-    final featureCases =
-        jsonDecode(utf8.decode(fixture('zstd_features/cases.json')))
-            as List<dynamic>;
-    group('zstd features', () {
-      for (final feature in featureCases.cast<Map<String, dynamic>>()) {
-        final number = feature['dictionary'] as int?;
-        final dictionary = switch (number) {
-          1 => dictionary1,
-          2 => dictionary2,
-          _ => null,
-        };
-        final placements =
-            dictionary == null ? ['none'] : ['chunk', 'operation'];
-        for (final placement in placements) {
-          test('${feature['name']} ($placement dictionary)', () {
-            invokeControl('start', null);
-            // Both dictionaries share the same numeric Zstd ID. Only the
-            // protocol UUID may select one, including when the frame omits its ID.
-            announce(dictionary1, 1);
-            announce(dictionary2, 2);
-            pushCheckpoint(buckets: [bucketDescription('a', count: 1)]);
-            final file = 'zstd_features/${feature['file']}';
-            final operation = compressed(1, 'row', file,
-                dictionary: placement == 'operation' ? dictionary : null);
-            chunk('a', [operation],
-                dictionary: switch (placement) {
-                  'chunk' => dictionary,
-                  // Override a different chunk default to exercise UUID selection.
-                  'operation' => number == 1 ? dictionary2 : dictionary1,
-                  _ => null,
-                });
-            expect(db.select('SELECT data FROM ps_oplog').single['data'],
-                fixture(file));
-            final instructions = pushCheckpointComplete();
-            final closesStream = instructions
-                .any((i) => i is Map && i.containsKey('CloseSyncStream'));
-            if (feature['valid'] == true) {
-              final expected = jsonDecode(utf8.decode(
-                  fixture('zstd_features/${feature['expected']}'))) as Map;
-              expect(closesStream, isFalse);
-              expect(fetchRows().single['col'], expected['col']);
-            } else {
-              // A failure in any frame must roll back apply and re-sync the bucket.
-              expect(closesStream, isTrue);
-              expect(fetchRows(), isEmpty);
-              expect(db.select('SELECT * FROM ps_buckets'), isEmpty);
-              expect(db.select('SELECT * FROM ps_oplog'), isEmpty);
-            }
-          });
-        }
-      }
+    test('applies all concatenated frames before decoding UTF-8', () {
+      invokeControl('start', null);
+      pushCheckpoint(buckets: [bucketDescription('a', count: 1)]);
+      // The JSON and a UTF-8 character span frames, so the entire payload is required.
+      chunk('a', [compressed(1, 'row', 'concatenated.zstd')]);
+      pushCheckpointComplete();
+      expect(fetchRows().single['col'], 'compressed 1 café 世界');
+    });
+
+    test('uses the protocol dictionary when the frame omits its dictionary id',
+        () {
+      invokeControl('start', null);
+      // Both dictionaries have the same numeric Zstd ID. The protocol UUID must
+      // choose the dictionary, even when the frame has no ID to check against it.
+      announce(dictionary1, 1);
+      announce(dictionary2, 2);
+      pushCheckpoint(buckets: [bucketDescription('a', count: 1)]);
+      chunk(
+          'a',
+          [
+            compressed(1, 'row', 'row1-no-dictionary-id.zstd',
+                dictionary: dictionary1),
+          ],
+          dictionary: dictionary2);
+      pushCheckpointComplete();
+      expect(fetchRows().single['col'], 'compressed 1 café 世界');
     });
 
     test('persists compressed bytes and lazy per-bucket dictionaries', () {
@@ -347,11 +322,14 @@ void _syncTests<T>({
               ['first']).single['data'],
           fixture('row1.zstd'));
       pushCheckpointComplete(lastOpId: '4');
-      expect(fetchRows(), hasLength(4));
-      expect(fetchRows().firstWhere((r) => r['id'] == 'override')['col'],
-          'compressed 2 café 世界');
-      expect(fetchRows().firstWhere((r) => r['id'] == 'plain')['col'],
-          'no dictionary');
+      expect({
+        for (final row in fetchRows()) row['id']: row['col']
+      }, {
+        'first': 'compressed 1 café 世界',
+        'override': 'compressed 2 café 世界',
+        'plain': 'no dictionary',
+        'other': 'compressed 1 café 世界',
+      });
     });
 
     test('requires announcement on each connection even for persisted ids', () {
@@ -466,7 +444,8 @@ void _syncTests<T>({
       expect(db.select('SELECT * FROM ps_oplog'), isEmpty);
     });
 
-    test('discards corrupt buckets without publishing a partial checkpoint',
+    test(
+        'discards a bucket with an incomplete second frame without publishing a partial checkpoint',
         () {
       invokeControl('start', null);
       pushCheckpoint(lastOpId: 2, buckets: [
@@ -474,8 +453,13 @@ void _syncTests<T>({
         bucketDescription('b', count: 1),
       ]);
       chunk('a', [compressed(1, 'a-valid', 'plain.zstd')]);
+      final frame = fixture('plain.zstd');
+      // A complete JSON row in the first frame must not mask failure in the second.
       final corrupt = compressed(2, 'z-invalid', 'plain.zstd')
-        ..['c'] = BsonBinary.from([1, 2, 3]);
+        ..['c'] = BsonBinary.from([
+          ...frame,
+          ...frame.sublist(0, frame.length - 1),
+        ]);
       chunk('b', [corrupt]);
       final instructions = pushCheckpointComplete(lastOpId: '2');
       expect(

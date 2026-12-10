@@ -7,29 +7,27 @@ These fixtures use zstd dictionary compression for UTF-8 JSON row data.
 
 The files are shared by the Rust decoder tests and Dart sync integration tests.
 
-### Zstd feature permutations
+### Decoder integration fixtures
 
-`zstd_features/cases.json` describes precomputed frames and their expected decoded
-JSON. Both the Rust streaming decoder test and BSON sync tests consume this same
-matrix; running them requires no compressor or extra tools.
+The focused Rust tests cover our use of the streaming decoder: optional content
+size, concatenated frames, multiple output-buffer fills, dictionary attachment,
+incomplete input, and conversion to UTF-8. The Dart tests cover protocol
+selection, dictionary persistence/lifetimes, and checkpoint rollback.
 
-The matrix varies dictionary selection (none, dictionary 1, dictionary 2), frame
-dictionary IDs (present or omitted), content size, checksums, raw blocks, and
-single versus concatenated frames. The two dictionaries share numeric ID 32768
-but have different contents. The BSON tests exercise both chunk defaults and
-operation overrides while both dictionaries are announced, so a frame's numeric
-ID cannot accidentally select a protocol dictionary.
+- `concatenated.zstd` decodes without a dictionary to the same JSON as `row1.zstd`.
+  Its two frames split a UTF-8 character, so output must be combined before
+  conversion to a string.
+- `row1-no-dictionary-id.zstd` requires dictionary 1 and decodes to the same JSON
+  as `row1.zstd`, but omits the numeric dictionary ID. The protocol UUID must
+  select the dictionary even when both dictionaries are announced and an
+  operation overrides the chunk default.
+- `large.zstd` decodes without a dictionary to `large.json` (27,010 UTF-8 bytes),
+  requiring multiple fills of the decoder's 8192-byte output buffer.
+- `invalid-utf8.zstd` is a valid frame whose decoded bytes are not valid UTF-8.
 
-Additional cases cover explicit zero IDs, a four-byte matching ID, missing and
-mismatched dictionary IDs (including on raw blocks and in a later frame), mixed
-frame options, skippable frames, invalid UTF-8, trailing garbage, truncated second
-frames, and corrupt second-frame checksums. Concatenated frames split a UTF-8
-character between frames. Large compressed/raw payloads and a raw/RLE/raw block
-sequence exercise multiple fills of the decoder's 8192-byte output buffer.
-
-`raw` fixtures explicitly contain raw Zstd blocks. `compressed` fixtures were
-produced by the reference compressor, which may itself choose raw blocks for
-small inputs. The large compressed fixtures also exercise compressed blocks.
+The incomplete-second-frame tests concatenate `plain.zstd` with a truncated copy
+of itself. This makes the first frame a complete valid JSON row, so ignoring the
+second frame would incorrectly succeed, including in the checkpoint apply test.
 
 ### Compression performance corpus
 
