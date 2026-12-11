@@ -70,7 +70,7 @@ fn powersync_clear_impl(ctx: *mut sqlite::context, args: &[*mut sqlite::value]) 
         // With a soft clear, we want to delete public data while keeping internal data around. When
         // connect() is called with compatible JWTs yielding a large overlap of buckets, this can
         // speed up the next sync.
-        local_db.exec_safe(c"DELETE FROM ps_oplog; DELETE FROM ps_buckets")?;
+        local_db.exec_safe(c"DELETE FROM ps_oplog; DELETE FROM ps_buckets; UPDATE ps_dictionaries SET ref_count = 0")?;
     } else {
         trigger_resync(local_db, state)?;
     }

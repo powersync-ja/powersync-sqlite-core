@@ -16,7 +16,7 @@ use crate::sync::BucketPriority;
 use crate::utils::database::Database;
 use crate::utils::verify_in_transaction;
 
-pub const LATEST_VERSION: i32 = 14;
+pub const LATEST_VERSION: i32 = 15;
 
 pub fn initialize_database(db: Database) -> Result<()> {
     verify_in_transaction(db)?;
@@ -578,6 +578,65 @@ ON CONFLICT(name) DO UPDATE SET
         track_migration.bind_int(1, 14)?;
         track_migration.bind_text(2, &down, Destructor::STATIC)?;
         track_migration.exec()?;
+    }
+
+    if current_version < 15 && target_version >= 15 {
+        local_db.exec_safe(
+            c"\
+CREATE TABLE ps_dictionaries (
+  id INTEGER PRIMARY KEY,
+  bucket_id INTEGER NOT NULL,
+  server_id BLOB NOT NULL,
+  ref_count INTEGER NOT NULL,
+  contents BLOB NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX ps_dictionaries_bucket ON ps_dictionaries(bucket_id, server_id);
+ALTER TABLE ps_oplog RENAME TO ps_oplog_14;
+DROP INDEX ps_oplog_row;
+DROP INDEX ps_oplog_opid;
+DROP INDEX ps_oplog_key;
+CREATE TABLE ps_oplog(
+  bucket INTEGER NOT NULL,
+  op_id INTEGER NOT NULL,
+  row_type TEXT,
+  row_id TEXT,
+  key TEXT,
+  data ANY,
+  hash INTEGER NOT NULL,
+  dictionary_id INTEGER REFERENCES ps_dictionaries(id)) STRICT;
+INSERT INTO ps_oplog(bucket, op_id, row_type, row_id, key, data, hash)
+  SELECT bucket, op_id, row_type, row_id, key, data, hash FROM ps_oplog_14;
+DROP TABLE ps_oplog_14;
+CREATE INDEX ps_oplog_row ON ps_oplog (row_type, row_id);
+CREATE INDEX ps_oplog_opid ON ps_oplog (bucket, op_id);
+CREATE INDEX ps_oplog_key ON ps_oplog (bucket, key);
+",
+        )?;
+        // Older extensions cannot decompress these frames. A downgrade forces a redownload of
+        // affected buckets, preserving plaintext-only buckets and tracking rows for reconciliation.
+        // These statements intentionally require no functions introduced by this migration.
+        const DOWN_STATEMENTS: &[&str] = &[
+            "INSERT OR IGNORE INTO ps_updated_rows(row_type, row_id) SELECT row_type, row_id FROM ps_oplog WHERE bucket IN (SELECT bucket FROM ps_oplog WHERE typeof(data) = 'blob')",
+            "UPDATE ps_buckets SET last_op = 0, last_applied_op = 0, add_checksum = 0, op_checksum = 0, count_at_last = 0, count_since_last = 0, downloaded_size = 0 WHERE id IN (SELECT bucket FROM ps_oplog WHERE typeof(data) = 'blob')",
+            "DELETE FROM ps_oplog WHERE bucket IN (SELECT bucket FROM ps_oplog WHERE typeof(data) = 'blob')",
+            "ALTER TABLE ps_oplog RENAME TO ps_oplog_15",
+            "DROP INDEX ps_oplog_row",
+            "DROP INDEX ps_oplog_opid",
+            "DROP INDEX ps_oplog_key",
+            "CREATE TABLE ps_oplog(\n  bucket INTEGER NOT NULL,\n  op_id INTEGER NOT NULL,\n  row_type TEXT,\n  row_id TEXT,\n  key TEXT,\n  data TEXT,\n  hash INTEGER NOT NULL) STRICT",
+            "INSERT INTO ps_oplog(bucket, op_id, row_type, row_id, key, data, hash) SELECT bucket, op_id, row_type, row_id, key, data, hash FROM ps_oplog_15",
+            "DROP TABLE ps_oplog_15",
+            "CREATE INDEX ps_oplog_row ON ps_oplog (row_type, row_id)",
+            "CREATE INDEX ps_oplog_opid ON ps_oplog (bucket, op_id)",
+            "CREATE INDEX ps_oplog_key ON ps_oplog (bucket, key)",
+            "DROP TABLE ps_dictionaries",
+            "DELETE FROM ps_migration WHERE id >= 15",
+        ];
+        let down = serialize_down_statements(DOWN_STATEMENTS)?;
+        let stmt =
+            local_db.prepare_v2("INSERT INTO ps_migration(id, down_migrations) VALUES (15, ?)")?;
+        stmt.bind_text(1, &down, Destructor::STATIC)?;
+        stmt.exec()?;
     }
 
     Ok(())

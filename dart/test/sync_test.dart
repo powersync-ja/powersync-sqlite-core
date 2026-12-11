@@ -211,6 +211,296 @@ void _syncTests<T>({
     return db.select('select * from items');
   }
 
+  group('oplog compression', () {
+    const dictionary1 = '10000000-0000-4000-8000-000000000001';
+    const dictionary2 = '10000000-0000-4000-8000-000000000002';
+    Uint8List fixture(String name) =>
+        File('../crates/core/tests/fixtures/$name').readAsBytesSync();
+
+    // The service sends native BSON UUIDs, rather than UUID strings.
+    BsonBinary dictionaryId(String id) =>
+        BsonBinary.fromHexString(id.replaceAll('-', ''),
+            subType: BsonBinary.subtypeUuid);
+
+    void announce(String id, int number) {
+      syncLine({
+        'dictionary': {
+          'id': dictionaryId(id),
+          'dictionary': BsonBinary.from(fixture('dictionary$number.bin')),
+        }
+      });
+    }
+
+    Map<String, Object?> compressed(int op, String row, String file,
+            {String? dictionary}) =>
+        {
+          'op_id': '$op',
+          'op': 'PUT',
+          'object_type': 'items',
+          'object_id': row,
+          'checksum': 0,
+          'c': BsonBinary.from(fixture(file)),
+          if (dictionary != null) 'dict': dictionaryId(dictionary),
+        };
+
+    void chunk(String bucket, List<Map<String, Object?>> operations,
+        {String? dictionary}) {
+      syncLine({
+        'data': {
+          'bucket': bucket,
+          'data': operations,
+          if (dictionary != null) 'dict': dictionaryId(dictionary),
+        }
+      });
+    }
+
+    test('plain data stays plain', () {
+      invokeControl('start', null);
+      pushCheckpoint(buckets: [bucketDescription('a', count: 1)]);
+      pushSyncData('a', '1', 'plain', 'PUT', {'col': 'plain'});
+      expect(db.select('SELECT * FROM ps_dictionaries'), isEmpty);
+      expect(db.select('SELECT typeof(data) AS type FROM ps_oplog'), [
+        {'type': 'text'}
+      ]);
+      pushCheckpointComplete();
+      expect(fetchRows().single['col'], 'plain');
+    });
+
+    if (!isBson) {
+      return;
+    }
+
+    test('applies all concatenated frames before decoding UTF-8', () {
+      invokeControl('start', null);
+      pushCheckpoint(buckets: [bucketDescription('a', count: 1)]);
+      // The JSON and a UTF-8 character span frames, so the entire payload is required.
+      chunk('a', [compressed(1, 'row', 'concatenated.zstd')]);
+      pushCheckpointComplete();
+      expect(fetchRows().single['col'], 'compressed 1 café 世界');
+    });
+
+    test('uses the protocol dictionary when the frame omits its dictionary id',
+        () {
+      invokeControl('start', null);
+      // Both dictionaries have the same numeric Zstd ID. The protocol UUID must
+      // choose the dictionary, even when the frame has no ID to check against it.
+      announce(dictionary1, 1);
+      announce(dictionary2, 2);
+      pushCheckpoint(buckets: [bucketDescription('a', count: 1)]);
+      chunk(
+          'a',
+          [
+            compressed(1, 'row', 'row1-no-dictionary-id.zstd',
+                dictionary: dictionary1),
+          ],
+          dictionary: dictionary2);
+      pushCheckpointComplete();
+      expect(fetchRows().single['col'], 'compressed 1 café 世界');
+    });
+
+    test('persists compressed bytes and lazy per-bucket dictionaries', () {
+      invokeControl('start', null);
+      announce(dictionary1, 1);
+      announce(dictionary2, 2);
+      expect(db.select('SELECT * FROM ps_dictionaries'), isEmpty);
+      pushCheckpoint(lastOpId: 4, buckets: [
+        bucketDescription('a', count: 3),
+        bucketDescription('b', count: 1),
+      ]);
+      chunk(
+          'a',
+          [
+            compressed(1, 'first', 'row1.zstd'),
+            compressed(2, 'override', 'row2.zstd', dictionary: dictionary2),
+          ],
+          dictionary: dictionary1);
+      chunk('a', [compressed(3, 'plain', 'plain.zstd')]);
+      chunk('b', [compressed(4, 'other', 'row1.zstd')],
+          dictionary: dictionary1);
+      expect(db.select('SELECT ref_count FROM ps_dictionaries ORDER BY id'), [
+        {'ref_count': 1},
+        {'ref_count': 1},
+        {'ref_count': 1},
+      ]);
+      expect(
+          db.select('SELECT data FROM ps_oplog WHERE row_id = ?',
+              ['first']).single['data'],
+          fixture('row1.zstd'));
+      pushCheckpointComplete(lastOpId: '4');
+      expect({
+        for (final row in fetchRows()) row['id']: row['col']
+      }, {
+        'first': 'compressed 1 café 世界',
+        'override': 'compressed 2 café 世界',
+        'plain': 'no dictionary',
+        'other': 'compressed 1 café 世界',
+      });
+    });
+
+    test('requires announcement on each connection even for persisted ids', () {
+      invokeControl('start', null);
+      announce(dictionary1, 1);
+      chunk('a', [compressed(1, 'first', 'row1.zstd')],
+          dictionary: dictionary1);
+      invokeControl('stop', null);
+      invokeControl('start', null);
+      expect(
+          () => chunk('a', [compressed(2, 'next', 'row1.zstd')],
+              dictionary: dictionary1),
+          throwsA(isA<SqliteException>()));
+      announce(dictionary1, 1);
+      chunk('a', [compressed(2, 'next', 'row1.zstd')], dictionary: dictionary1);
+      expect(
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
+          2);
+    });
+
+    test('maintains references through superseding, REMOVE and CLEAR', () {
+      invokeControl('start', null);
+      announce(dictionary1, 1);
+      chunk('a', [compressed(1, 'same', 'row1.zstd')], dictionary: dictionary1);
+      chunk('a', [compressed(2, 'same', 'row1.zstd')], dictionary: dictionary1);
+      expect(
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
+          1);
+      chunk('a', [
+        {
+          'op_id': '3',
+          'op': 'REMOVE',
+          'object_type': 'items',
+          'object_id': 'same',
+          'checksum': 0,
+        }
+      ]);
+      expect(
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
+          0);
+      // A zero-reference dictionary remains usable until this connection closes.
+      chunk('a', [compressed(4, 'again', 'row1.zstd')],
+          dictionary: dictionary1);
+      chunk('a', [
+        {'op_id': '5', 'op': 'CLEAR', 'checksum': 0}
+      ]);
+      expect(
+          db
+              .select('SELECT ref_count FROM ps_dictionaries')
+              .single['ref_count'],
+          0);
+      invokeControl('stop', null);
+      invokeControl('start', null);
+      expect(db.select('SELECT * FROM ps_dictionaries'), isEmpty);
+    });
+
+    test('does not cache rolled-back local dictionary ids', () {
+      invokeControl('start', null);
+      announce(dictionary1, 1);
+      announce(dictionary2, 2);
+      db.execute('BEGIN');
+      db.select('SELECT powersync_control(?, ?)', [
+        'line_binary',
+        BsonCodec.serialize({
+          'data': {
+            'bucket': 'a',
+            'dict': dictionaryId(dictionary1),
+            'data': [compressed(1, 'first', 'row1.zstd')],
+          }
+        }).byteList,
+      ]);
+      db.execute('ROLLBACK');
+      expect(db.select('SELECT * FROM ps_dictionaries'), isEmpty);
+      pushCheckpoint(buckets: [bucketDescription('b', count: 1)]);
+      chunk('b', [compressed(1, 'second', 'row2.zstd')],
+          dictionary: dictionary2);
+      pushCheckpointComplete();
+      expect(fetchRows().single['col'], 'compressed 2 café 世界');
+    });
+
+    test('selects the dictionary belonging to the latest row in partial sync',
+        () {
+      invokeControl('start', null);
+      announce(dictionary1, 1);
+      announce(dictionary2, 2);
+      pushCheckpoint(lastOpId: 2, buckets: [
+        bucketDescription('a', priority: 0, count: 1),
+        bucketDescription('b', priority: 3, count: 1),
+      ]);
+      chunk('a', [compressed(1, 'same', 'row1.zstd')], dictionary: dictionary1);
+      chunk('b', [compressed(2, 'same', 'row2.zstd')], dictionary: dictionary2);
+      pushCheckpointComplete(priority: 0, lastOpId: '2');
+      expect(fetchRows().single['col'], 'compressed 1 café 世界');
+      pushCheckpointComplete(lastOpId: '2');
+      expect(fetchRows().single['col'], 'compressed 2 café 世界');
+    });
+
+    test('rejects string dictionary ids in BSON', () {
+      invokeControl('start', null);
+      expect(
+          () => syncLine({
+                'dictionary': {
+                  'id': dictionary1,
+                  'dictionary': BsonBinary.from(fixture('dictionary1.bin')),
+                }
+              }),
+          throwsA(isA<SqliteException>()));
+      announce(dictionary1, 1);
+      expect(
+          () => syncLine({
+                'data': {'bucket': 'a', 'dict': dictionary1, 'data': []}
+              }),
+          throwsA(isA<SqliteException>()));
+      final op = compressed(1, 'bad', 'row1.zstd')..['dict'] = dictionary1;
+      expect(() => chunk('a', [op]), throwsA(isA<SqliteException>()));
+      expect(db.select('SELECT * FROM ps_oplog'), isEmpty);
+    });
+
+    test('rejects conflicting fields and dictionary contents', () {
+      invokeControl('start', null);
+      announce(dictionary1, 1);
+      expect(() => announce(dictionary1, 2), throwsA(isA<SqliteException>()));
+      final op = compressed(1, 'bad', 'plain.zstd')..['data'] = '{}';
+      expect(() => chunk('a', [op]), throwsA(isA<SqliteException>()));
+      expect(() => chunk('a', [], dictionary: dictionary2),
+          throwsA(isA<SqliteException>()));
+      expect(db.select('SELECT * FROM ps_oplog'), isEmpty);
+    });
+
+    test(
+        'discards a bucket with an incomplete second frame without publishing a partial checkpoint',
+        () {
+      invokeControl('start', null);
+      pushCheckpoint(lastOpId: 2, buckets: [
+        bucketDescription('a', count: 1),
+        bucketDescription('b', count: 1),
+      ]);
+      chunk('a', [compressed(1, 'a-valid', 'plain.zstd')]);
+      final frame = fixture('plain.zstd');
+      // A complete JSON row in the first frame must not mask failure in the second.
+      final corrupt = compressed(2, 'z-invalid', 'plain.zstd')
+        ..['c'] = BsonBinary.from([
+          ...frame,
+          ...frame.sublist(0, frame.length - 1),
+        ]);
+      chunk('b', [corrupt]);
+      final instructions = pushCheckpointComplete(lastOpId: '2');
+      expect(
+          instructions.any((i) => i is Map && i.containsKey('CloseSyncStream')),
+          isTrue);
+      expect(fetchRows(), isEmpty);
+      expect(db.select('SELECT name FROM ps_buckets'), [
+        {'name': 'a'}
+      ]);
+      expect(db.select('SELECT row_id FROM ps_oplog'), [
+        {'row_id': 'a-valid'}
+      ]);
+    });
+  });
+
   group('goldens', () {
     syncTest('starting stream', (_) {
       matcher.load('starting_stream');

@@ -33,3 +33,19 @@ This document describes how builds of the PowerSync SQLite core extension are co
 - JavaScript: We have a fork of `wa-sqlite` that statically links the core extension object file and exports `powersync_init_static`.
   The web SDK calls `powersync_init_static` before connections are opened.
   We also build the core extension for [Emscripten dynamic linking](https://emscripten.org/docs/compiling/Dynamic-Linking.html), but this mode is not currently used.
+
+## Zstandard build
+
+Repository builds use a local patch of `zstd-safe` 8.4.0 from `vendor/` so the wrapper
+respects `no_std` on WASM. Its upstream `zstd-sys` dependency enables `thin`,
+which reduces decoder variants and inlining, disables BMI2 dispatch, and strips
+zstd error descriptions, trading decoding speed for a smaller library.
+
+Only decompression is used by the extension. Upstream zstd-sys also compiles
+compressor sources into its static library; unused compression code is removed
+when linking the final library or WASM module. Dictionary training is disabled.
+
+Run `./tool/build_wasm.sh` for the optimized static WASM library. The resulting
+`libpowersync-wasm.a` is linked into the SDK's SQLite WASM module. Archive size
+savings do not necessarily equal final module savings: downstream linkers can
+already discard unused functions.

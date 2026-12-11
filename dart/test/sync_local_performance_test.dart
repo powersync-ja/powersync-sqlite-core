@@ -2,15 +2,20 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:sqlite3/common.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'utils/native_test_utils.dart';
+import 'utils/compression_fixtures.dart';
 import 'utils/test_utils.dart';
 import 'utils/tracking_vfs.dart';
 import './schema_test.dart' show schema;
+
+enum _Encoding { plaintext, zstd, dictionary }
 
 // These test how many filesystem reads and writes are performed during sync_local.
 // The real world performane of filesystem operations depend a lot on the specific system.
@@ -23,13 +28,48 @@ void testFilesystemOperations(
     int count = 200000,
     int alreadyApplied = 10000,
     int buckets = 10,
-    bool rawQueries = false}) {
+    bool rawQueries = false,
+    _Encoding? encoding}) {
   late TrackingFileSystem vfs;
   late CommonDatabase db;
   final skip = rawQueries == false ? 'For manual query testing only' : null;
+  final plaintext = encoding == null
+      ? null
+      : File('$compressionFixtures/rows.jsonl').readAsLinesSync();
+  final List<Object>? samples = switch (encoding) {
+    null => null,
+    _Encoding.plaintext => plaintext!,
+    _ => readCompressedFrames(encoding.name),
+  };
+  final dictionary = encoding == _Encoding.dictionary
+      ? File('$compressionFixtures/dictionary.bin').readAsBytesSync()
+      : null;
+  var rowIdExpression = "'duplicated_id'";
+  if (unique) {
+    rowIdExpression = 'uuid()';
+    if (samples != null) {
+      rowIdExpression = "printf('row-%08d', n)";
+    }
+  }
+  const fillerData =
+      ''''{"description": "' || n || '", "make": "test", "model": "this is just filler data. this is just filler data. this is just filler data. this is just filler data. this is just filler data. this is just filler data. this is just filler data. "}' ''';
 
   setUpAll(() {
     loadExtension();
+    if (samples != null) {
+      expect(samples, hasLength(plaintext!.length));
+      final plainBytes = plaintext.fold<int>(
+          0, (total, row) => total + utf8.encode(row).length);
+      final storedBytes = samples.fold<int>(0, (total, row) {
+        if (row is String) {
+          return total + utf8.encode(row).length;
+        }
+        return total + (row as Uint8List).length;
+      });
+      print('${encoding!.name}: ${samples.length} distinct samples, '
+          '$plainBytes plaintext bytes / $storedBytes stored bytes '
+          '= ${(plainBytes / storedBytes).toStringAsFixed(2)}x');
+    }
   });
 
   setUp(() async {
@@ -48,6 +88,37 @@ void testFilesystemOperations(
     // Optional: set a custom cache size - it affects the number of filesystem operations.
     // db.execute('PRAGMA cache_size=-50000');
     db.executeInTx('SELECT powersync_replace_schema(?)', [json.encode(schema)]);
+    if (samples != null) {
+      // Repeat the same diverse corpus in every encoding. Each sample was
+      // compressed independently, so repetition across rows cannot improve its
+      // compression ratio. The dictionary was trained on separate records.
+      db.execute('CREATE TEMP TABLE benchmark_samples '
+          '(id INTEGER PRIMARY KEY, data ANY) STRICT');
+      db.execute('BEGIN');
+      final insert = db.prepare('INSERT INTO benchmark_samples VALUES (?, ?)');
+      try {
+        for (var i = 0; i < samples.length; i++) {
+          insert.execute([i, samples[i]]);
+        }
+        if (dictionary != null) {
+          for (var i = 0; i < buckets; i++) {
+            db.execute(
+                'INSERT INTO ps_dictionaries '
+                '(id, bucket_id, server_id, ref_count, contents) '
+                'VALUES (?, ?, zeroblob(16), ?, ?)',
+                [
+                  i + 1,
+                  i,
+                  count ~/ buckets,
+                  dictionary,
+                ]);
+          }
+        }
+        db.execute('COMMIT');
+      } finally {
+        insert.close();
+      }
+    }
     // Generate dummy data
     // We can replace this with actual similated download operations later
     db.execute('''
@@ -58,17 +129,19 @@ WITH RECURSIVE generate_rows(n) AS (
     UNION ALL
     SELECT n + 1 FROM generate_rows WHERE n < $count
 )
-INSERT INTO ps_oplog (bucket, op_id, row_type, row_id, key, data, hash)
+INSERT INTO ps_oplog (bucket, op_id, row_type, row_id, key, data, hash, dictionary_id)
 SELECT 
     (n % $buckets), -- Generate n different buckets
     n,
     'assets',
-    ${unique ? 'uuid()' : "'duplicated_id'"},
-    uuid(),
-    '{"description": "' || n || '", "make": "test", "model": "this is just filler data. this is just filler data. this is just filler data. this is just filler data. this is just filler data. this is just filler data. this is just filler data. "}',
-    (n * 17) % 1000000000 -- Some pseudo-random hash
+    $rowIdExpression,
+    ${samples == null ? 'uuid()' : "printf('key-%08d', n)"},
+    ${samples == null ? fillerData : 'sample.data'},
+    (n * 17) % 1000000000, -- Some pseudo-random hash
+    ${dictionary == null ? 'NULL' : '(n % $buckets) + 1'}
     
-FROM generate_rows;
+FROM generate_rows
+${samples == null ? '' : 'JOIN benchmark_samples sample ON sample.id = n % ${samples.length}'};
 
 WITH RECURSIVE generate_bucket_rows(n) AS (
     SELECT 1
@@ -85,6 +158,9 @@ FROM generate_bucket_rows;
 
 COMMIT;
 ''');
+    if (samples != null) {
+      db.execute('DROP TABLE benchmark_samples');
+    }
     // Enable this to see stats for initial data generation
     // print('init stats: ${vfs.stats()}');
 
@@ -122,12 +198,45 @@ COMMIT;
       ])),
     );
 
+    // Only count the apply and commit, excluding protocol setup, in the
+    // compression comparison. Keep the historical counters for existing cases.
+    if (samples != null) {
+      vfs.clearStats();
+    }
     var timer = Stopwatch()..start();
     control('line_text', json.encode(checkpointComplete(priority: priority)));
     db.execute('commit');
 
     timer.stop();
     print('${timer.elapsed.inMilliseconds}ms ${vfs.stats()}');
+    if (samples != null) {
+      final rows =
+          db.select('SELECT id, data FROM ps_data__assets ORDER BY id');
+      final selectedBuckets = priority == null
+          ? buckets
+          : allBuckets.where(highPriorityBuckets.contains).length;
+      if (unique) {
+        expect(rows,
+            hasLength((count - alreadyApplied) * selectedBuckets ~/ buckets));
+        // Check actual output, not just elapsed time: a failed/partial apply
+        // must not produce a deceptively fast compression benchmark.
+        for (final row in [rows.first, rows.last]) {
+          final op = int.parse((row['id'] as String).substring(4));
+          expect(jsonDecode(row['data'] as String),
+              jsonDecode(plaintext![op % plaintext.length]));
+        }
+      } else {
+        expect(rows, hasLength(1));
+        var latest = count;
+        while (priority != null &&
+            !highPriorityBuckets
+                .contains('bucket${(latest - 1) % buckets + 1}')) {
+          latest--;
+        }
+        expect(jsonDecode(rows.single['data'] as String),
+            jsonDecode(plaintext![latest % plaintext.length]));
+      }
+    }
     return timer;
   }
 
@@ -147,6 +256,10 @@ COMMIT;
     expect(timer.elapsed,
         lessThan(Duration(milliseconds: 100 + (count / 50).round())));
   });
+
+  if (encoding != null) {
+    return;
+  }
 
   // The tests below are for comparing different queries, not run as part of the
   // standard test suite.
@@ -356,5 +469,27 @@ main() {
         alreadyApplied: 10000,
         buckets: 1000,
         rawQueries: false);
+  });
+
+  group('compression comparison', () {
+    for (final encoding in _Encoding.values) {
+      group(encoding.name, () {
+        group('unique ids', () {
+          testFilesystemOperations(
+              count: 50000, alreadyApplied: 1000, encoding: encoding);
+        });
+        group('duplicate ids', () {
+          testFilesystemOperations(
+              unique: false,
+              count: 50000,
+              alreadyApplied: 1000,
+              encoding: encoding);
+        });
+        group('few changes', () {
+          testFilesystemOperations(
+              count: 50000, alreadyApplied: 45000, encoding: encoding);
+        });
+      });
+    }
   });
 }
