@@ -311,12 +311,7 @@ impl<'de> Deserialize<'de> for DictionaryId {
         impl<'de> Visitor<'de> for IdVisitor {
             type Value = DictionaryId;
             fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-                f.write_str("a UUID string or 16-byte UUID")
-            }
-            fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
-                uuid::Uuid::parse_str(value)
-                    .map(|id| DictionaryId(*id.as_bytes()))
-                    .map_err(E::custom)
+                f.write_str("a 16-byte UUID")
             }
             fn visit_bytes<E: Error>(self, value: &[u8]) -> Result<Self::Value, E> {
                 value.try_into().map(DictionaryId).map_err(E::custom)

@@ -54,10 +54,13 @@ final class _Workload {
             bucketDescription('bucket$bucket', count: rows ~/ _buckets),
         ])),
         completeLine = _bson(checkpointComplete(lastOpId: rows.toString())) {
+    final dictionaryId = BsonBinary.fromHexString(
+        _dictionaryId.replaceAll('-', ''),
+        subType: BsonBinary.subtypeUuid);
     if (encoding == _Encoding.dictionary) {
       messages.add(_bson({
         'dictionary': {
-          'id': _dictionaryId,
+          'id': dictionaryId,
           'dictionary': BsonBinary.from(dictionary),
         }
       }));
@@ -87,7 +90,7 @@ final class _Workload {
             'bucket': 'bucket$bucket',
             'has_more': end < perBucket,
             'data': operations,
-            if (encoding == _Encoding.dictionary) 'dict': _dictionaryId,
+            if (encoding == _Encoding.dictionary) 'dict': dictionaryId,
           }
         }));
       }

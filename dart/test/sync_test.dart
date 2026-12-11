@@ -217,10 +217,15 @@ void _syncTests<T>({
     Uint8List fixture(String name) =>
         File('../crates/core/tests/fixtures/$name').readAsBytesSync();
 
+    // The service sends native BSON UUIDs, rather than UUID strings.
+    BsonBinary dictionaryId(String id) =>
+        BsonBinary.fromHexString(id.replaceAll('-', ''),
+            subType: BsonBinary.subtypeUuid);
+
     void announce(String id, int number) {
       syncLine({
         'dictionary': {
-          'id': id,
+          'id': dictionaryId(id),
           'dictionary': BsonBinary.from(fixture('dictionary$number.bin')),
         }
       });
@@ -235,7 +240,7 @@ void _syncTests<T>({
           'object_id': row,
           'checksum': 0,
           'c': BsonBinary.from(fixture(file)),
-          if (dictionary != null) 'dict': dictionary,
+          if (dictionary != null) 'dict': dictionaryId(dictionary),
         };
 
     void chunk(String bucket, List<Map<String, Object?>> operations,
@@ -244,7 +249,7 @@ void _syncTests<T>({
         'data': {
           'bucket': bucket,
           'data': operations,
-          if (dictionary != null) 'dict': dictionary,
+          if (dictionary != null) 'dict': dictionaryId(dictionary),
         }
       });
     }
@@ -402,7 +407,7 @@ void _syncTests<T>({
         BsonCodec.serialize({
           'data': {
             'bucket': 'a',
-            'dict': dictionary1,
+            'dict': dictionaryId(dictionary1),
             'data': [compressed(1, 'first', 'row1.zstd')],
           }
         }).byteList,
@@ -431,6 +436,27 @@ void _syncTests<T>({
       expect(fetchRows().single['col'], 'compressed 1 café 世界');
       pushCheckpointComplete(lastOpId: '2');
       expect(fetchRows().single['col'], 'compressed 2 café 世界');
+    });
+
+    test('rejects string dictionary ids in BSON', () {
+      invokeControl('start', null);
+      expect(
+          () => syncLine({
+                'dictionary': {
+                  'id': dictionary1,
+                  'dictionary': BsonBinary.from(fixture('dictionary1.bin')),
+                }
+              }),
+          throwsA(isA<SqliteException>()));
+      announce(dictionary1, 1);
+      expect(
+          () => syncLine({
+                'data': {'bucket': 'a', 'dict': dictionary1, 'data': []}
+              }),
+          throwsA(isA<SqliteException>()));
+      final op = compressed(1, 'bad', 'row1.zstd')..['dict'] = dictionary1;
+      expect(() => chunk('a', [op]), throwsA(isA<SqliteException>()));
+      expect(db.select('SELECT * FROM ps_oplog'), isEmpty);
     });
 
     test('rejects conflicting fields and dictionary contents', () {

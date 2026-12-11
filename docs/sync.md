@@ -136,11 +136,25 @@ interface BucketProgress {
 
 ## Compressed row data
 
-Sync requests advertise `data_compression: true`. On BSON connections, the service may
-send `dictionary` lines with a globally unique UUID `id` and binary `dictionary` contents.
+Core includes `data_compression: true` in `EstablishSyncStream.request`, advertising Zstd
+row decompression support. The SDK sends this request when opening the connection.
+WebSockets use BSON; for HTTP, the SDK must select BSON with
+`Accept: application/vnd.powersync.bson-stream`. The request flag does not select the
+transport encoding. On JSON connections it has no effect. HTTP `Accept-Encoding` and
+WebSocket transport compression are negotiated independently by the SDK.
+
+Compression also requires server support and configuration. The server may send a mixture
+of plaintext and compressed rows, or leave all rows uncompressed. The service also accepts
+an object (including `{}`) instead of `true` for future negotiation extensions; core currently
+uses the boolean capability.
+
+On BSON connections, the service may send `dictionary` lines with a globally unique UUID
+`id` (native BSON binary subtype 4) and binary `dictionary` contents.
 Data chunks may set a default `dict`, and individual operations may override it with their
-own `dict`. A compressed operation uses binary `c` instead of plaintext `data`. Without
-a dictionary reference, `c` contains ordinary zstd frames. Each referenced dictionary
+own `dict`, both using the same BSON UUID encoding. A compressed PUT uses binary `c`
+instead of plaintext `data`. It contains one or more Zstd frames whose combined output is
+the UTF-8 JSON row; checksums and operation metadata are unchanged. Without
+a dictionary reference, the frames use no dictionary. Each referenced dictionary
 must have been announced on the current connection, including after reconnecting.
 
 Compressed bytes are stored unchanged in `ps_oplog`. Dictionaries are persisted on first
