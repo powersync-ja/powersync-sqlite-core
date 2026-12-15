@@ -333,8 +333,9 @@ WHERE bucket = ?1",
     pub fn collect_subscription_requests(
         &self,
         include_defaults: bool,
+        now: TimestampMicros,
     ) -> Result<RequestedStreamSubscriptions> {
-        self.delete_outdated_subscriptions()?;
+        self.delete_outdated_subscriptions(now)?;
 
         let mut subscriptions: Vec<RequestedStreamSubscription> = Vec::new();
         let mut index_to_local_id = Vec::<i64>::new();
@@ -394,8 +395,7 @@ WHERE bucket = ?1",
         })
     }
 
-    fn delete_outdated_subscriptions(&self) -> Result<()> {
-        let now = self.now()?;
+    fn delete_outdated_subscriptions(&self, now: TimestampMicros) -> Result<()> {
         let stmt = self.db.prepare_v2("DELETE FROM ps_stream_subscriptions WHERE (expires_at < ?) OR (ttl IS NULL AND NOT active)")?;
         stmt.bind_int64(1, now.0)?;
         stmt.exec()?;
@@ -403,8 +403,10 @@ WHERE bucket = ?1",
     }
 
     /// Increases the TTL for explicit subscriptions that are currently marked as active.
-    pub fn increase_ttl(&self, streams: &[StreamKey]) -> Result<()> {
-        let now = self.now()?;
+    ///
+    /// `now` must be the timestamp later passed to [Self::collect_subscription_requests], otherwise
+    /// a subscription with a zero TTL would expire between the two clock reads.
+    pub fn increase_ttl(&self, streams: &[StreamKey], now: TimestampMicros) -> Result<()> {
         let stmt = self.db.prepare_v2(
             "UPDATE ps_stream_subscriptions SET expires_at = ? + ttl * 1000000 WHERE stream_name = ? AND local_params = ? AND ttl IS NOT NULL",
         )?;
