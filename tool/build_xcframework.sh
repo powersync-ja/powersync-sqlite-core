@@ -201,14 +201,15 @@ for TARGET in ${TARGETS[@]}; do
   echo "Building PowerSync loadable extension for $TARGET"
 
   if [[ $TARGET == *"watchos"* ]]; then
-    cargo build \
+    cargo build --config "target.$TARGET.rustflags=['-Zstack-protector=strong']" \
       -p powersync_static \
       --profile release_apple \
       --features static,nightly \
       --target $TARGET \
       -Zbuild-std
   else
-    cargo build -p powersync_loadable --profile release_apple --features nightly --target $TARGET -Zbuild-std
+    cargo build --config "target.$TARGET.rustflags=['-Zstack-protector=strong']" \
+      -p powersync_loadable --profile release_apple --features nightly --target $TARGET -Zbuild-std
   fi
 done
 

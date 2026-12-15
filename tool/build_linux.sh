@@ -5,7 +5,8 @@ function compile() {
   local triple=$1
   local suffix=$2
 
-  cargo build -p powersync_loadable -Z build-std=panic_abort,core,alloc --features nightly --release --target $triple
+  cargo build --config "target.$triple.rustflags=['-Zstack-protector=strong']" \
+    -p powersync_loadable -Z build-std=panic_abort,core,alloc --features nightly --release --target $triple
 
   mv "target/$triple/release/libpowersync.so" "libpowersync_$suffix.linux.so"
   mv "target/$triple/release/libpowersync.a" "libpowersync_$suffix.linux.a"

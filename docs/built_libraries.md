@@ -26,6 +26,14 @@ This document describes how builds of the PowerSync SQLite core extension are co
     - iOS: We use a CocoaPod dependency downloading the XCFramework.
   - Tauri: Depends on the native SDK, building the core extension from source as part of the app.
 
+### Security hardening
+
+Prebuilt native libraries use stack canaries (`-Zstack-protector=strong`).
+[Android builds](../android/build.gradle.kts) also use a non-executable stack (NX), full RELRO and position-independent code (PIC).
+
+Scanners may report no fortified functions because `_FORTIFY_SOURCE` applies to C and C++, not Rust.
+`libpowersync.so` calls the host SQLite API without bundling SQLite's C implementation.
+
 ## Web
 
 - Dart: We build the core extension as a static [WebAssembly object file](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md).
