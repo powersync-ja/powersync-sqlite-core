@@ -30,7 +30,7 @@ inherits = "wasm"
 [workspace.package]
 version = "0.5.5"
 edition = "2024"
-authors = ["JourneyApps"]
+authors = ["PowerSync"]
 keywords = ["sqlite", "powersync"]
 license = "Apache-2.0"
 homepage = "https://powersync.com"
