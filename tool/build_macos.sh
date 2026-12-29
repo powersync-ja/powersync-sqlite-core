@@ -6,7 +6,8 @@ function compile() {
   local suffix=$2
   local os=$3
 
-  cargo build -p powersync_loadable -Z build-std=panic_abort,core,alloc --features nightly --release --target $triple
+  cargo build --config "target.$triple.rustflags=['-Zstack-protector=strong']" \
+    -p powersync_loadable -Z build-std=panic_abort,core,alloc --features nightly --release --target $triple
 
   mv "target/$triple/release/libpowersync.dylib" "libpowersync_$suffix.$os.dylib"
   mv "target/$triple/release/libpowersync.a" "libpowersync_$suffix.$os.a"
@@ -17,7 +18,8 @@ function compile_static() {
   local suffix=$2
   local os=$3
 
-  cargo build -p powersync_static -Z build-std=panic_abort,core,alloc --features nightly --release --target $triple
+  cargo build --config "target.$triple.rustflags=['-Zstack-protector=strong']" \
+    -p powersync_static -Z build-std=panic_abort,core,alloc --features nightly --release --target $triple
 
   mv "target/$triple/release/libpowersync.a" "libpowersync_$suffix.$os.a"
 }
