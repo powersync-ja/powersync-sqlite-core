@@ -37,6 +37,7 @@ pub struct SyncOperation<'a> {
     schema: ParsedDatabaseSchema<'a>,
     pub partial: Option<PartialSyncOperation<'a>>,
     time: TimestampMicros,
+    pub failed_bucket: Option<i64>,
 }
 
 impl<'a> SyncOperation<'a> {
@@ -52,6 +53,7 @@ impl<'a> SyncOperation<'a> {
             schema: ParsedDatabaseSchema::new(),
             partial,
             time,
+            failed_bucket: None,
         }
     }
 
@@ -92,6 +94,19 @@ WHERE target.key = '{TARGET_CHECKPOINT_REQUEST_ID_KEY}'
     }
 
     pub fn apply(&mut self) -> Result<bool> {
+        // A corrupt frame may be discovered after other rows were written. Undo the entire apply
+        // before dropping its bucket, so no part of an invalid checkpoint is published.
+        self.failed_bucket = None;
+        self.db.exec_safe(c"SAVEPOINT powersync_apply")?;
+        let result = self.apply_inner();
+        if result.is_err() || self.failed_bucket.is_some() {
+            self.db.exec_safe(c"ROLLBACK TO powersync_apply")?;
+        }
+        self.db.exec_safe(c"RELEASE powersync_apply")?;
+        result
+    }
+
+    fn apply_inner(&mut self) -> Result<bool> {
         let guard = self.state.sync_local_guard();
 
         if !self.can_apply_sync_changes()? {
@@ -107,10 +122,49 @@ WHERE target.key = '{TARGET_CHECKPOINT_REQUEST_ID_KEY}'
         let mut untyped_delete_statement: Option<Statement> = None;
         let mut untyped_insert_statement: Option<Statement> = None;
 
+        // Resolve each dictionary id once per apply. Prepared dictionaries are scoped to this
+        // transaction, so dictionary row ids can safely be reused after rollback.
+        let mut dictionaries = BTreeMap::new();
         while statement.step()? {
             let type_name = statement.column_text(0)?;
             let id = statement.column_text(1)?;
-            let data = statement.column_text(2);
+            let decompressed;
+            let data = if statement.column_type(2) == sqlite::ColumnType::Blob {
+                let dictionary = if let Some(dictionary_id) =
+                    statement.column_nullable(3, || Ok(statement.column_int64(3)))?
+                {
+                    let dictionary = match dictionaries.entry(dictionary_id) {
+                        alloc::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        alloc::collections::btree_map::Entry::Vacant(entry) => {
+                            // SQLite failures must propagate for retry, rather than discarding a
+                            // bucket. Only a missing or invalid dictionary means corrupt data.
+                            let Some(dictionary) =
+                                super::compression::load_dictionary(self.db, dictionary_id)?
+                            else {
+                                self.failed_bucket = Some(statement.column_int64(4));
+                                return Ok(false);
+                            };
+                            entry.insert(dictionary)
+                        }
+                    };
+                    Some(&**dictionary)
+                } else {
+                    None
+                };
+                let decoded = super::compression::decompress(statement.column_blob(2)?, dictionary);
+                match decoded {
+                    Ok(value) => {
+                        decompressed = value;
+                        Ok(decompressed.as_str())
+                    }
+                    Err(_) => {
+                        self.failed_bucket = Some(statement.column_int64(4));
+                        return Ok(false);
+                    }
+                }
+            } else {
+                statement.column_text(2)
+            };
 
             if let Some(known) = self.schema.tables.get_mut(type_name) {
                 match data {
@@ -208,15 +262,18 @@ WITH updated_rows AS (
 SELECT
     b.row_type,
     b.row_id,
-    (
-        SELECT iif(max(r.op_id), r.data, null)
+    latest.data,
+    latest.dictionary_id,
+    latest.bucket
+    -- Group before looking up the latest operation so duplicate rows only require one lookup.
+    FROM (SELECT row_type, row_id FROM updated_rows GROUP BY row_type, row_id) b
+    LEFT JOIN ps_oplog latest ON latest.rowid = (
+        SELECT iif(max(r.op_id), r.rowid, null)
                  FROM ps_oplog r
                 WHERE r.row_type = b.row_type
                   AND r.row_id = b.row_id
 
-    ) as data
-    FROM updated_rows b
-    GROUP BY b.row_type, b.row_id;",
+    );",
                 )?
             }
             Some(partial) => {
@@ -224,7 +281,7 @@ SELECT
                     "\
 -- 1. Filter oplog by the ops added but not applied yet (oplog b).
 --    We do not do any DISTINCT operation here, since that introduces a temp b-tree.
---    We filter out duplicates using the GROUP BY below.
+--    We filter out duplicates using the GROUP BY below, before looking up the latest operation.
 WITH 
   involved_buckets (id) AS MATERIALIZED (
     SELECT id FROM ps_buckets
@@ -241,20 +298,22 @@ WITH
 SELECT
     b.row_type,
     b.row_id,
-    (
+    latest.data,
+    latest.dictionary_id,
+    latest.bucket
+    -- Group before looking up the latest operation so duplicate rows only require one lookup.
+    FROM (SELECT row_type, row_id FROM updated_rows GROUP BY row_type, row_id) b
+    LEFT JOIN ps_oplog latest ON latest.rowid = (
         -- 3. For each unique row, select the data from the latest oplog entry.
         -- The max(r.op_id) clause is used to select the latest oplog entry.
         -- The iif is to avoid the max(r.op_id) column ending up in the results.
-        SELECT iif(max(r.op_id), r.data, null)
+        SELECT iif(max(r.op_id), r.rowid, null)
                  FROM ps_oplog r
                 WHERE r.row_type = b.row_type
                   AND r.row_id = b.row_id
                   AND r.bucket IN (SELECT id FROM involved_buckets)
 
-    ) as data
-    FROM updated_rows b
-    -- Group for (2)
-    GROUP BY b.row_type, b.row_id;",
+    );",
                 )?;
 
                 let bucket_ids = serde_json::to_string(&partial.involved_buckets)

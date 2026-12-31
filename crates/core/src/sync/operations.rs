@@ -15,14 +15,43 @@ use super::{
 /// If known, `size` should be the size of the buffer from which data has been decoded in bytes.
 pub fn insert_bucket_operations(
     adapter: &StorageAdapter,
-    data: &DataLine,
+    data: &mut DataLine,
     size: usize,
+    dictionaries: &super::compression::ConnectionDictionaries,
 ) -> Result<()> {
+    // Validate all references before changing bucket state, including unused chunk defaults.
+    if let Some(id) = data.dict {
+        dictionaries.validate(id)?;
+    }
+    for entry in &mut data.data {
+        if entry.data.is_some() && (entry.c.is_some() || entry.dict.is_some()) {
+            return Err(crate::error::PowerSyncError::argument_error(
+                "Compressed and plaintext data are mutually exclusive",
+            ));
+        }
+        if entry.dict.is_some() && entry.c.is_none() {
+            return Err(crate::error::PowerSyncError::argument_error(
+                "Dictionary without compressed data",
+            ));
+        }
+        if let Some(id) = entry.dict {
+            dictionaries.validate(id)?;
+        }
+        if entry.op == OpType::PUT {
+            if let Some(row) = &mut entry.data {
+                row.remove_id()?;
+            }
+        }
+    }
+
     let db = adapter.db;
     let BucketInfo {
         id: bucket_id,
         last_applied_op,
     } = adapter.lookup_bucket(&*data.bucket)?;
+
+    let mut persisted = alloc::collections::BTreeMap::new();
+    let mut reference_changes = alloc::collections::BTreeMap::<i64, i64>::new();
 
     // This is an optimization for initial sync - we can avoid persisting individual REMOVE
     // operations when last_applied_op = 0.
@@ -37,13 +66,13 @@ pub fn insert_bucket_operations(
 DELETE FROM ps_oplog
     WHERE unlikely(ps_oplog.bucket = ?1)
     AND ps_oplog.key = ?2
-RETURNING op_id, hash",
+RETURNING op_id, hash, dictionary_id",
     )?;
     supersede_statement.bind_int64(1, bucket_id)?;
 
     // language=SQLite
     let insert_statement = db.prepare_v2("\
-INSERT INTO ps_oplog(bucket, op_id, key, row_type, row_id, data, hash) VALUES (?, ?, ?, ?, ?, ?, ?)")?;
+INSERT INTO ps_oplog(bucket, op_id, key, row_type, row_id, data, hash, dictionary_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")?;
     insert_statement.bind_int64(1, bucket_id)?;
 
     let updated_row_statement = db.prepare_v2(
@@ -81,6 +110,11 @@ INSERT OR IGNORE INTO ps_updated_rows(row_type, row_id) VALUES(?1, ?2)",
             let mut superseded = false;
 
             while supersede_statement.step()? {
+                if let Some(dictionary) = supersede_statement
+                    .column_nullable(2, || Ok(supersede_statement.column_int64(2)))?
+                {
+                    *reference_changes.entry(dictionary).or_default() -= 1;
+                }
                 // Superseded (deleted) a previous operation, add the checksum
                 let supersede_checksum = Checksum::from_i32(supersede_statement.column_int(1));
                 add_checksum += supersede_checksum;
@@ -135,12 +169,26 @@ INSERT OR IGNORE INTO ps_updated_rows(row_type, row_id) VALUES(?1, ?2)",
                 insert_statement.bind_null(4)?;
                 insert_statement.bind_null(5)?;
             }
-            if let Some(data) = op_data {
-                let OplogData::Json { data } = data;
-
+            if let Some(compressed) = line.c {
+                insert_statement.bind_blob(6, compressed, sqlite::Destructor::STATIC)?;
+                if let Some(id) = line.dict.or(data.dict) {
+                    let local = match persisted.entry(id) {
+                        alloc::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                        alloc::collections::btree_map::Entry::Vacant(entry) => {
+                            *entry.insert(dictionaries.persist(db, bucket_id, id)?)
+                        }
+                    };
+                    insert_statement.bind_int64(8, local)?;
+                    *reference_changes.entry(local).or_default() += 1;
+                } else {
+                    insert_statement.bind_null(8)?;
+                }
+            } else if let Some(OplogData::Json { data }) = op_data {
                 insert_statement.bind_text(6, data, sqlite::Destructor::STATIC)?;
+                insert_statement.bind_null(8)?;
             } else {
                 insert_statement.bind_null(6)?;
+                insert_statement.bind_null(8)?;
             }
 
             insert_statement.bind_int(7, checksum.bitcast_i32())?;
@@ -161,6 +209,14 @@ WHERE bucket = ?1",
             clear_statement1.bind_int64(1, bucket_id)?;
             clear_statement1.exec()?;
 
+            // Account for all remaining references, including rows inserted earlier in this batch.
+            let references = db.prepare_v2("SELECT dictionary_id, count(*) FROM ps_oplog WHERE bucket = ? AND dictionary_id IS NOT NULL GROUP BY dictionary_id")?;
+            references.bind_int64(1, bucket_id)?;
+            while references.step()? {
+                *reference_changes
+                    .entry(references.column_int64(0))
+                    .or_default() -= references.column_int64(1);
+            }
             let clear_statement2 = db.prepare_v2("DELETE FROM ps_oplog WHERE bucket = ?1")?;
             clear_statement2.bind_int64(1, bucket_id)?;
             clear_statement2.exec()?;
@@ -202,5 +258,15 @@ WHERE bucket = ?1",
         statement.exec()?;
     }
 
+    // Apply net changes once per dictionary per chunk, rather than scanning the entire oplog.
+    let update_reference =
+        db.prepare_v2("UPDATE ps_dictionaries SET ref_count = ref_count + ? WHERE id = ?")?;
+    for (dictionary, change) in reference_changes {
+        if change != 0 {
+            update_reference.bind_int64(1, change)?;
+            update_reference.bind_int64(2, dictionary)?;
+            update_reference.exec()?;
+        }
+    }
     Ok(())
 }

@@ -218,6 +218,7 @@ pub struct StreamingSyncRequest {
     pub include_checksum: bool,
     pub raw_data: bool,
     pub binary_data: bool,
+    pub data_compression: bool,
     pub client_id: String,
     pub parameters: Option<serde_json::Map<String, serde_json::Value>>,
     pub streams: Rc<StreamSubscriptionRequest>,

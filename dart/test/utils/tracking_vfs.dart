@@ -3,11 +3,17 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 final class TrackingFileSystem extends BaseVirtualFileSystem {
+  static const blockSize = 4096;
+
   BaseVirtualFileSystem parent;
   int tempReads = 0;
   int tempWrites = 0;
   int dataReads = 0;
   int dataWrites = 0;
+  int readBytes = 0;
+  int writeBytes = 0;
+  int readBlocks = 0;
+  int writeBlocks = 0;
   int openFiles = 0;
 
   TrackingFileSystem({super.name = 'tracking', required this.parent});
@@ -50,6 +56,20 @@ final class TrackingFileSystem extends BaseVirtualFileSystem {
     tempWrites = 0;
     dataReads = 0;
     dataWrites = 0;
+    readBytes = 0;
+    writeBytes = 0;
+    readBlocks = 0;
+    writeBlocks = 0;
+  }
+
+  // Count block touches per request, including repeated requests and accesses
+  // to journals/temp files. These are logical VFS operations, not physical disk
+  // I/O or unique blocks. Header reads can be shorter than a full block.
+  static int blocksTouched(int offset, int length) {
+    if (length == 0) {
+      return 0;
+    }
+    return (offset + length - 1) ~/ blockSize - offset ~/ blockSize + 1;
   }
 }
 
@@ -62,6 +82,9 @@ class TrackingFile implements VirtualFileSystemFileV1 {
 
   @override
   void xWrite(Uint8List buffer, int fileOffset) {
+    vfs.writeBytes += buffer.length;
+    vfs.writeBlocks +=
+        TrackingFileSystem.blocksTouched(fileOffset, buffer.length);
     if (deleteOnClose) {
       vfs.tempWrites++;
     } else {
@@ -72,6 +95,8 @@ class TrackingFile implements VirtualFileSystemFileV1 {
 
   @override
   void xRead(Uint8List buffer, int offset) {
+    vfs.readBytes += buffer.length;
+    vfs.readBlocks += TrackingFileSystem.blocksTouched(offset, buffer.length);
     if (deleteOnClose) {
       vfs.tempReads++;
     } else {

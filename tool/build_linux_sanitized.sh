@@ -4,7 +4,9 @@ set -e
 function compile_core() {
   local sanitizer=$1
 
-  RUSTDOCFLAGS="-Zsanitizer=$sanitizer" RUSTFLAGS="-Zsanitizer=$sanitizer" cargo build \
+  # Instrument C dependencies such as zstd as well as Rust code.
+  CC=clang CFLAGS="-fsanitize=$sanitizer -fno-omit-frame-pointer" \
+    RUSTDOCFLAGS="-Zsanitizer=$sanitizer" RUSTFLAGS="-Zsanitizer=$sanitizer" cargo build \
     -p powersync_loadable \
     -Z build-std=panic_abort,core,alloc \
     --features nightly \

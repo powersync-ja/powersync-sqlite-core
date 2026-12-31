@@ -123,6 +123,21 @@ impl Statement {
         Ok(())
     }
 
+    pub fn bind_blob(&self, i: i32, data: &[u8], d: Destructor) -> Result<()> {
+        self.stmt
+            .bind_blob(i, data, d)
+            .map_err(|e| self.map_error(e))?;
+        Ok(())
+    }
+
+    pub fn column_type(&self, i: i32) -> ColumnType {
+        self.stmt.column_type(i)
+    }
+
+    pub fn column_blob(&self, i: i32) -> Result<&[u8]> {
+        self.stmt.column_blob(i).map_err(|e| self.map_error(e))
+    }
+
     pub fn bind_int(&self, i: i32, val: i32) -> Result<()> {
         self.stmt.bind_int(i, val).map_err(|e| self.map_error(e))?;
         Ok(())

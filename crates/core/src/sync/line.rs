@@ -1,4 +1,5 @@
 use alloc::borrow::Cow;
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -70,6 +71,7 @@ pub enum SyncLine<'a> {
     CheckpointPartiallyComplete(CheckpointPartiallyComplete),
     Data(DataLine<'a>),
     KeepAlive(TokenExpiresIn),
+    Dictionary(DictionaryLine<'a>),
     UnknownSyncLine,
 }
 
@@ -103,6 +105,9 @@ impl<'de> Deserialize<'de> for SyncLine<'de> {
                     "partial_checkpoint_complete" => SyncLine::CheckpointPartiallyComplete(
                         payload.newtype_variant::<CheckpointPartiallyComplete>()?,
                     ),
+                    "dictionary" => {
+                        SyncLine::Dictionary(payload.newtype_variant::<DictionaryLine>()?)
+                    }
                     "data" => SyncLine::Data(payload.newtype_variant::<DataLine>()?),
                     "token_expires_in" => {
                         SyncLine::KeepAlive(payload.newtype_variant::<TokenExpiresIn>()?)
@@ -296,8 +301,37 @@ impl<'de> Deserialize<'de> for BucketSubscriptionReason {
     }
 }
 
+/// A globally unique protocol id, independent of the numeric id inside a zstd dictionary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DictionaryId(pub [u8; 16]);
+
+impl<'de> Deserialize<'de> for DictionaryId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct IdVisitor;
+        impl<'de> Visitor<'de> for IdVisitor {
+            type Value = DictionaryId;
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("a 16-byte UUID")
+            }
+            fn visit_bytes<E: Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+                value.try_into().map(DictionaryId).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_any(IdVisitor)
+    }
+}
+
+#[derive(Deserialize, Debug)]
+pub struct DictionaryLine<'a> {
+    pub id: DictionaryId,
+    #[serde(borrow)]
+    pub dictionary: &'a [u8],
+}
+
 #[derive(Deserialize, Debug)]
 pub struct DataLine<'a> {
+    #[serde(default)]
+    pub dict: Option<DictionaryId>,
     #[serde(borrow)]
     pub bucket: SyncLineStr<'a>,
     pub data: Vec<OplogEntry<'a>>,
@@ -324,6 +358,10 @@ pub struct OplogEntry<'a> {
     pub subkey: Option<SyncLineStr<'a>>,
     #[serde(default, borrow)]
     pub data: Option<OplogData<'a>>,
+    #[serde(default, borrow)]
+    pub c: Option<&'a [u8]>,
+    #[serde(default)]
+    pub dict: Option<DictionaryId>,
 }
 
 #[derive(Debug)]
@@ -331,6 +369,20 @@ pub enum OplogData<'a> {
     /// A string encoding a well-formed JSON object representing values of the row.
     Json { data: Cow<'a, str> },
     //    BsonDocument { data: Cow<'a, [u8]> },
+}
+
+impl OplogData<'_> {
+    /// The row id is stored separately in the oplog. Strip it before persisting plaintext
+    /// row data, keeping nested values (including their numeric precision) intact.
+    pub fn remove_id(&mut self) -> Result<(), PowerSyncError> {
+        let Self::Json { data } = self;
+        let mut fields: BTreeMap<String, &serde_json::value::RawValue> = serde_json::from_str(data)
+            .map_err(|e| PowerSyncError::sync_protocol_error("invalid oplog JSON object", e))?;
+        if fields.remove("id").is_some() {
+            *data = Cow::Owned(serde_json::to_string(&fields).map_err(PowerSyncError::internal)?);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -519,8 +571,47 @@ mod tests {
                 op: OpType::PUT,
                 subkey: None,
                 data: _,
+                c: _,
+                dict: _,
             }
         );
+    }
+
+    #[test]
+    fn remove_row_id_preserves_nested_ids_and_numbers() {
+        let mut row = OplogData::Json {
+            data: Cow::Borrowed(
+                r#"{"id":"row-id","nested":{"id":"nested-id"},"number":123456789012345678901234567890,"decimal":1.234567890123456789}"#,
+            ),
+        };
+        row.remove_id().unwrap();
+        let OplogData::Json { data } = row;
+        assert_eq!(
+            data,
+            r#"{"decimal":1.234567890123456789,"nested":{"id":"nested-id"},"number":123456789012345678901234567890}"#
+        );
+    }
+
+    #[test]
+    fn remove_row_id_handles_escaped_keys_and_id_only_objects() {
+        let mut row = OplogData::Json {
+            data: Cow::Borrowed(r#"{"\u0069d":"row-id"}"#),
+        };
+        row.remove_id().unwrap();
+        let OplogData::Json { data } = row;
+        assert_eq!(data, "{}");
+    }
+
+    #[test]
+    fn remove_row_id_preserves_json_without_an_id() {
+        let original = r#"{ "value": 1, "nested": {"id": "nested-id"} }"#;
+        let mut row = OplogData::Json {
+            data: Cow::Borrowed(original),
+        };
+        row.remove_id().unwrap();
+        let OplogData::Json { data } = row;
+        assert_matches!(data, Cow::Borrowed(_));
+        assert_eq!(data, original);
     }
 
     #[test]
